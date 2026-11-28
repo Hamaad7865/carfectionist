@@ -61,8 +61,10 @@ export function AppointmentsPanel({ data }: { data: AppointmentsData }) {
     const aligned = alignedAtKm.trim() ? Number(alignedAtKm) : null;
     const next = nextAtKm.trim() ? Number(nextAtKm) : null;
     if (!Number.isInteger(duration) || duration < 1 || duration > 1440) return setError("Enter a duration between 1 and 1440 minutes.");
-    if (data.isTyreShop && (!alignedOn || aligned == null || next == null)) {
-      return setError("Enter the alignment date, aligned mileage and next mileage.");
+    // The alignment follow-up is optional (a new customer has no previous
+    // alignment), but once any part is filled the record must be complete.
+    if ((alignedOn || aligned != null || next != null) && (!alignedOn || aligned == null || next == null)) {
+      return setError("Fill in all three alignment fields, or leave them all empty.");
     }
     if (aligned != null && (!Number.isInteger(aligned) || aligned < 0)) return setError("Aligned mileage must be a whole number.");
     if (next != null && (!Number.isInteger(next) || next < 0)) return setError("Next mileage must be a whole number.");

@@ -123,9 +123,11 @@ internal fun appointmentDraftError(draft: AppointmentDraft): String? {
         draft.customerPhone.isBlank() -> "Enter a mobile number for follow-up."
         draft.regNo.isBlank() -> "Enter the vehicle registration."
         draft.make.isBlank() -> "Enter the vehicle make."
-        aligned == null -> "Enter the aligned mileage."
-        next == null -> "Enter the next mileage."
-        next <= aligned -> "Next at must be greater than aligned at."
+        // Alignment follow-up is optional (a new customer has no previous
+        // alignment), but both mileages go together.
+        aligned == null && next != null -> "Enter the aligned mileage, or clear the next mileage."
+        aligned != null && next == null -> "Enter the next mileage, or clear the aligned mileage."
+        aligned != null && next != null && next <= aligned -> "Next at must be greater than aligned at."
         draft.service.isBlank() -> "Choose the appointment service."
         draft.durationMinutes.toIntOrNull() == null -> "Enter the appointment duration."
         draft.durationMinutes.toInt() !in 1..1440 -> "Duration must be between 1 and 1440 minutes."

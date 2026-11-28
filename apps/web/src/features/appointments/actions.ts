@@ -43,8 +43,9 @@ async function insertAppointment(
   const alignedAtKm = input.alignedAtKm ?? null;
   const nextAtKm = input.nextAtKm ?? null;
   if (Number.isNaN(when.getTime())) return { message: "Invalid date & time." };
-  if (isTyreShop(tenantId) && (!alignedOn || alignedAtKm == null || nextAtKm == null)) {
-    return { message: "Enter the alignment date, aligned mileage and next mileage." };
+  // Optional (a new customer has no previous alignment), but all-or-nothing.
+  if ((alignedOn || alignedAtKm != null || nextAtKm != null) && (!alignedOn || alignedAtKm == null || nextAtKm == null)) {
+    return { message: "Fill in all three alignment fields, or leave them all empty." };
   }
   if (alignedAtKm != null && nextAtKm != null && nextAtKm <= alignedAtKm) {
     return { message: "Next mileage must be greater than aligned mileage." };

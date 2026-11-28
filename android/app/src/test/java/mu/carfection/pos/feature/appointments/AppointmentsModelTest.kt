@@ -99,6 +99,12 @@ class AppointmentsModelTest {
             "Next at must be greater than aligned at.",
             appointmentDraftError(valid.copy(nextAtKm = "84,500")),
         )
+        // A new customer has no previous alignment: both mileages may be blank.
+        assertNull(appointmentDraftError(valid.copy(alignedAtKm = "", nextAtKm = "")))
+        assertEquals(
+            "Enter the next mileage, or clear the aligned mileage.",
+            appointmentDraftError(valid.copy(nextAtKm = "")),
+        )
         assertTrue(parseKm("89,500") == 89_500)
         assertFalse(parseKm("  km ") != null)
     }

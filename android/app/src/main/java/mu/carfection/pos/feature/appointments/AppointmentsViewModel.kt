@@ -554,7 +554,8 @@ class AppointmentsViewModel @Inject constructor(
             scheduledAt = scheduledAt,
             durationMinutes = draft.durationMinutes.toIntOrNull(),
             notes = draft.notes.trim().ifBlank { null },
-            alignedOn = draft.alignedOn.toString(),
+            // The date picker always holds a date; only record it with mileages.
+            alignedOn = if (parseKm(draft.alignedAtKm) != null) draft.alignedOn.toString() else null,
             alignedAtKm = parseKm(draft.alignedAtKm),
             nextAtKm = parseKm(draft.nextAtKm),
         )
