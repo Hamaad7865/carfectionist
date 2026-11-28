@@ -28,10 +28,11 @@ object Brand {
      * centre's 1920×1200 tablet ships at ~300 dpi, i.e. a ~960 dp canvas, and every screen —
      * laid out for ~1280 dp — came out oversized with cut-off text. Below this width the
      * activity lowers its density so the long edge is exactly this many dp (MainActivity).
-     * 1280 still felt zoomed in to the owner (2026-11-28), so it is 1440. Raise it to zoom out
-     * further, lower it to zoom in — this one number is the tyre app's zoom.
+     * 1280 still felt zoomed in to the owner (2026-11-28), so it went to 1440, and then 1600
+     * the same day ("zoom out a bit"). Raise it to zoom out further, lower it to zoom in —
+     * this one number is the tyre app's zoom.
      */
-    const val MIN_CANVAS_DP = 1440
+    const val MIN_CANVAS_DP = 1600
 }
 
 val Accent = Color(0xFF2B8CFF)

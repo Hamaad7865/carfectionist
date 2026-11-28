@@ -96,6 +96,7 @@ data class TillUiState(
     val justClosed: CashSessionDto? = null,
     val notice: String? = null,          // e.g. "Cash out recorded"
     val cashOutDone: Int = 0,            // bumps so the screen clears its fields
+    val cashOutError: String? = null,    // shown under the disbursement row, not the close-till field
     // ── the Cashmag close ──────────────────────────────────────────────────
     val preClose: List<MethodRow>? = null,   // non-null = the check-your-register screen is up
     val expectedCash: Double = 0.0,
@@ -385,11 +386,20 @@ class TillViewModel @Inject constructor(
     fun cashOut(amountText: String, reason: String) {
         val id = _s.value.session?.id ?: return
         val cents = parseMoneyToCents(amountText) ?: 0
-        if (cents <= 0 || reason.isBlank()) {
-            _s.value = _s.value.copy(error = "Enter the amount and what the cash was for")
+        // Same wording as the web CashOutButton. A number typed into "What for" with the
+        // amount left empty is the usual slip (2026-11-24, 230 in the reason box) — say so.
+        val problem = when {
+            cents <= 0 && amountText.isBlank() && parseMoneyToCents(reason) != null ->
+                "The amount went into “What for”. Type it in the Amount box."
+            cents <= 0 -> "Enter the amount taken out."
+            reason.isBlank() -> "Say what the cash was for."
+            else -> null
+        }
+        if (problem != null) {
+            _s.value = _s.value.copy(cashOutError = problem, notice = null)
             return
         }
-        _s.value = _s.value.copy(busy = true, error = null, notice = null)
+        _s.value = _s.value.copy(busy = true, error = null, cashOutError = null, notice = null)
         viewModelScope.launch {
             runCatching { till.cashOut(id, cents, reason.trim()) }
                 .onSuccess {
@@ -399,7 +409,7 @@ class TillViewModel @Inject constructor(
                         cashOutDone = _s.value.cashOutDone + 1,
                     )
                 }
-                .onFailure { _s.value = _s.value.copy(busy = false, error = it.uiMessage()) }
+                .onFailure { _s.value = _s.value.copy(busy = false, cashOutError = it.uiMessage()) }
         }
     }
 }
@@ -535,9 +545,10 @@ fun TillScreen(
                         Text("DISBURSEMENT", color = TextMuted, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
                         Text("Take cash from the drawer for a small purchase — it comes off the expected count.", color = TextSecondary, fontSize = 13.sp)
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            OutlinedTextField(outAmount, { outAmount = it }, label = { Text("Amount (Rs)") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.width(150.dp))
-                            OutlinedTextField(outReason, { outReason = it }, label = { Text("What for") }, singleLine = true, modifier = Modifier.weight(1f))
+                            OutlinedTextField(outAmount, { outAmount = it }, label = { Text("Amount (Rs)") }, placeholder = { Text("e.g. 190") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f))
+                            OutlinedTextField(outReason, { outReason = it }, label = { Text("What for") }, placeholder = { Text("e.g. brushes, crest, pinkie") }, singleLine = true, modifier = Modifier.weight(2f))
                         }
+                        s.cashOutError?.let { Text(it, color = Danger, fontSize = 13.sp) }
                         s.notice?.let { Text(it, color = Success, fontSize = 13.sp) }
                         MinorButton(if (s.busy) "Working…" else "Take cash out", enabled = !s.busy) { viewModel.cashOut(outAmount, outReason) }
 

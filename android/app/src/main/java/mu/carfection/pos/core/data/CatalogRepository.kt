@@ -275,7 +275,8 @@ class CatalogRepository @Inject constructor(
         }
         if (products.isNotEmpty()) productDao.replaceAll(products)
 
-        val customers = api.fetchCustomers().map { c -> CustomerEntity(c.id, c.name, c.phone, pointsBalance = c.pointsBalance) }
+        // The email too: intake and the quote's Send pop-up offer it from this list.
+        val customers = api.fetchCustomers().map { c -> CustomerEntity(c.id, c.name, c.phone, email = c.email, pointsBalance = c.pointsBalance) }
         if (customers.isNotEmpty()) customerDao.replaceAll(customers)
     }
 }

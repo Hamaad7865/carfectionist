@@ -534,12 +534,20 @@ private fun BoxScope.QuoteLinesSheet(s: QuoteState, vm: QuoteViewModel) {
                             Text("Tap services and products on the left", fontFamily = Barlow, fontWeight = FontWeight.Medium, fontSize = 12.5.sp, color = TextMuted)
                         }
                     }
-                    shown.forEach { (i, l) ->
-                        // The ledger's ex-VAT line amount (owner decision, 2026-08-14): the price
-                        // shows without VAT; the footer's VAT row carries the tax. The price box on
-                        // the card keeps the typed shelf figure — that is entry, not presentation.
-                        val lineTotal = tt.lineExclCents.getOrNull(i) ?: 0L
-                        LineCard(l, i, lineTotal, editable = vm.editable(s), ops = quoteLineOps(vm))
+                    // Goods first, then the work, each under its own heading once a quote has
+                    // both (owner, 2026-11-28: "which lines are tyres, which are services").
+                    val (goods, work) = shown.partition { (i, _) -> !s.isServiceLine(i) }
+                    val grouped = goods.isNotEmpty() && work.isNotEmpty()
+                    listOf(s.goodsLabel(goods.map { it.first }) to goods, "Services" to work).forEach { (label, rows) ->
+                        if (rows.isEmpty()) return@forEach
+                        if (grouped) LinesGroupHeading(label, rows.size, rows.sumOf { (i, _) -> tt.lineExclCents.getOrNull(i) ?: 0L })
+                        rows.forEach { (i, l) ->
+                            // The ledger's ex-VAT line amount (owner decision, 2026-08-14): the price
+                            // shows without VAT; the footer's VAT row carries the tax. The price box on
+                            // the card keeps the typed shelf figure — that is entry, not presentation.
+                            val lineTotal = tt.lineExclCents.getOrNull(i) ?: 0L
+                            LineCard(l, i, lineTotal, editable = vm.editable(s), ops = quoteLineOps(vm))
+                        }
                     }
                 }
             }
@@ -552,6 +560,21 @@ private fun BoxScope.QuoteLinesSheet(s: QuoteState, vm: QuoteViewModel) {
                 ) { Text("Done", fontFamily = Barlow, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = AccentInk) }
             }
         }
+    }
+}
+
+/** "TYRES · 1 line … Rs 12,000.00" above a group of the lines sheet. */
+@Composable
+private fun LinesGroupHeading(label: String, count: Int, subtotalCents: Long) {
+    Row(
+        Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 2.dp, start = 2.dp, end = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(label.uppercase(), fontFamily = Barlow, fontWeight = FontWeight.ExtraBold, fontSize = 12.sp, letterSpacing = 1.4.sp, color = TextPrimary)
+        Text("$count line${if (count == 1) "" else "s"}", fontFamily = Barlow, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, color = TextMuted)
+        Box(Modifier.weight(1f).height(1.dp).background(Hairline))
+        Text(formatMUR(subtotalCents), fontFamily = Mono, fontWeight = FontWeight.Medium, fontSize = 12.5.sp, color = TextSecondary)
     }
 }
 
@@ -2626,6 +2649,7 @@ private fun QuoteCustomerPicker(s: QuoteState, vm: QuoteViewModel) {
                         Text("NEW CUSTOMER", fontFamily = Barlow, fontWeight = FontWeight.Bold, fontSize = 10.sp, letterSpacing = 1.2.sp, color = TextMuted)
                         FilledInput(s.newCustName, vm::setNewCustName, "Full name", Modifier.fillMaxWidth(), height = 46.dp, bg = CardBg)
                         FilledInput(s.newCustPhone, vm::setNewCustPhone, "Phone — prefills the WhatsApp quote", Modifier.fillMaxWidth(), height = 46.dp, bg = CardBg)
+                        FilledInput(s.newCustEmail, vm::setNewCustEmail, "Email — prefills the emailed quote", Modifier.fillMaxWidth(), height = 46.dp, bg = CardBg)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Box(
                                 Modifier.weight(1f).height(44.dp).border(1.dp, Hairline, RoundedCornerShape(11.dp))

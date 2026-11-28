@@ -24,6 +24,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -163,6 +165,10 @@ fun AppointmentsScreen(
         val wide = maxWidth >= WIDE_APPOINTMENTS_DP.dp
         val visible = filterAppointments(state.appointments, state.tab, state.query)
         val metrics = appointmentMetrics(state.appointments)
+        val followUps = state.appointments.filter { it.needsFollowUp() }
+        // The follow-up queue is a pop-up behind the bell (2026-11-28, owner's call): the list
+        // gets the full width and the bell's count says when someone needs a call.
+        var queueOpen by rememberSaveable { mutableStateOf(false) }
 
         Column(
             Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 14.dp),
@@ -172,8 +178,9 @@ fun AppointmentsScreen(
                 loading = state.loading,
                 onRefresh = viewModel::onShown,
                 onNew = viewModel::openNew,
+                followUps = followUps.size,
+                onFollowUps = { queueOpen = true },
             )
-            MetricStrip(metrics, state.tab, viewModel::setTab)
             if (state.error != null && state.editor == null && state.detailId == null) {
                 ErrorBanner(state.error)
             }
@@ -185,16 +192,21 @@ fun AppointmentsScreen(
                 AppointmentsList(
                     state = state,
                     rows = visible,
+                    metrics = metrics,
                     onOpen = viewModel::openDetail,
                     modifier = Modifier.weight(1f).fillMaxHeight(),
                 )
-                if (wide) {
-                    FollowUpQueue(
-                        rows = state.appointments.filter { it.needsFollowUp() }.take(4),
-                        onOpen = viewModel::openDetail,
-                        modifier = Modifier.width(296.dp).fillMaxHeight(),
-                    )
-                }
+            }
+        }
+
+        if (queueOpen) {
+            Dialog(onDismissRequest = { queueOpen = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+                FollowUpQueue(
+                    rows = followUps,
+                    onOpen = { id -> queueOpen = false; viewModel.openDetail(id) },
+                    onClose = { queueOpen = false },
+                    modifier = Modifier.width(if (wide) 560.dp else 460.dp).fillMaxHeight(.82f),
+                )
             }
         }
 
@@ -242,7 +254,7 @@ fun AppointmentsScreen(
 }
 
 @Composable
-private fun AppointmentsHeader(loading: Boolean, onRefresh: () -> Unit, onNew: () -> Unit) {
+private fun AppointmentsHeader(loading: Boolean, onRefresh: () -> Unit, onNew: () -> Unit, followUps: Int, onFollowUps: () -> Unit) {
     Row(Modifier.fillMaxWidth().height(80.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text("APPOINTMENTS", color = TextPrimary, fontFamily = Condensed, fontWeight = FontWeight.Bold, fontSize = 35.sp, lineHeight = 43.sp, letterSpacing = 1.5.sp)
@@ -270,6 +282,29 @@ private fun AppointmentsHeader(loading: Boolean, onRefresh: () -> Unit, onNew: (
                     else Icon(Icons.Outlined.Refresh, "Refresh appointments", tint = TextSecondary)
                 }
             }
+            // Bell: opens the follow-up queue. The red count is how many clients are due a
+            // call (due soon or overdue); it rises as bookings fall due.
+            Box {
+                Surface(
+                    onClick = onFollowUps,
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (followUps > 0) AMBER_SOFT else CardBg,
+                    border = BorderStroke(1.dp, if (followUps > 0) Warning.copy(alpha = .35f) else Hairline),
+                    modifier = Modifier.size(54.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.Outlined.NotificationsActive, "Follow-up queue", tint = if (followUps > 0) Warning else TextSecondary)
+                    }
+                }
+                if (followUps > 0) Box(
+                    Modifier.align(Alignment.TopEnd).offset(x = 6.dp, y = (-6).dp)
+                        .defaultMinSize(minWidth = 22.dp, minHeight = 22.dp)
+                        .background(Danger, RoundedCornerShape(999.dp)).padding(horizontal = 6.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(if (followUps > 99) "99+" else followUps.toString(), color = Color.White, fontFamily = Barlow, fontWeight = FontWeight.Bold, fontSize = 12.sp, lineHeight = 14.sp)
+                }
+            }
             Button(
                 onClick = onNew,
                 modifier = Modifier.height(54.dp),
@@ -286,102 +321,34 @@ private fun AppointmentsHeader(loading: Boolean, onRefresh: () -> Unit, onNew: (
 }
 
 @Composable
-private fun MetricStrip(metrics: AppointmentMetrics, active: AppointmentTab, onTab: (AppointmentTab) -> Unit) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(11.dp)) {
-        MetricCard(
-            icon = Icons.Outlined.Today,
-            accent = Accent,
-            soft = BLUE_SOFT,
-            value = metrics.today.toString(),
-            label = "Today",
-            helper = "booked slots",
-            modifier = Modifier.weight(1f),
-        )
-        MetricCard(
-            icon = Icons.Outlined.NotificationsActive,
-            accent = Warning,
-            soft = AMBER_SOFT,
-            value = metrics.needsFollowUp.toString(),
-            label = "Needs follow-up",
-            helper = "due in 3 days",
-            selected = active == AppointmentTab.FOLLOW_UP,
-            modifier = Modifier.weight(1f),
-            onClick = { onTab(AppointmentTab.FOLLOW_UP) },
-        )
-        MetricCard(
-            icon = Icons.Outlined.CalendarMonth,
-            accent = Success,
-            soft = GREEN_SOFT,
-            value = metrics.thisWeek.toString(),
-            label = "Next 7 days",
-            helper = "active bookings",
-            modifier = Modifier.weight(1f),
-        )
-        MetricCard(
-            icon = Icons.Outlined.WarningAmber,
-            accent = Danger,
-            soft = RED_SOFT,
-            value = metrics.overdue.toString(),
-            label = "Overdue",
-            helper = "needs attention",
-            selected = active == AppointmentTab.FOLLOW_UP && metrics.overdue > 0,
-            modifier = Modifier.weight(1f),
-            onClick = { onTab(AppointmentTab.FOLLOW_UP) },
-        )
+private fun MetricChips(metrics: AppointmentMetrics, active: AppointmentTab, onTab: (AppointmentTab) -> Unit) {
+    // The four counts that used to be big cards, now one row of chips above the search box.
+    // Follow-up and overdue jump to the Needs follow-up tab, as the cards did.
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        MetricChip(Icons.Outlined.Today, Accent, BLUE_SOFT, "Today", metrics.today)
+        MetricChip(Icons.Outlined.NotificationsActive, Warning, AMBER_SOFT, "Needs follow-up", metrics.needsFollowUp, active == AppointmentTab.FOLLOW_UP) { onTab(AppointmentTab.FOLLOW_UP) }
+        MetricChip(Icons.Outlined.CalendarMonth, Success, GREEN_SOFT, "Next 7 days", metrics.thisWeek)
+        MetricChip(Icons.Outlined.WarningAmber, Danger, RED_SOFT, "Overdue", metrics.overdue, active == AppointmentTab.FOLLOW_UP && metrics.overdue > 0) { onTab(AppointmentTab.FOLLOW_UP) }
     }
 }
 
 @Composable
-private fun MetricCard(
-    icon: ImageVector,
-    accent: Color,
-    soft: Color,
-    value: String,
-    label: String,
-    helper: String,
-    modifier: Modifier = Modifier,
-    selected: Boolean = false,
-    onClick: (() -> Unit)? = null,
-) {
+private fun MetricChip(icon: ImageVector, accent: Color, soft: Color, label: String, value: Int, selected: Boolean = false, onClick: (() -> Unit)? = null) {
     Row(
-        modifier
-            .height(100.dp)
-            .background(CardBg, RoundedCornerShape(15.dp))
-            .border(if (selected) 2.dp else 1.dp, if (selected) accent else Hairline, RoundedCornerShape(15.dp))
-            .clip(RoundedCornerShape(15.dp))
+        Modifier.height(40.dp).background(soft, RoundedCornerShape(999.dp))
+            .border(1.5.dp, if (selected) accent else Color.Transparent, RoundedCornerShape(999.dp))
+            .clip(RoundedCornerShape(999.dp))
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-            .padding(horizontal = 15.dp),
+            .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(7.dp),
     ) {
-        Box(Modifier.size(43.dp).background(soft, RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
-            Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(21.dp))
-        }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(
-                label.uppercase(),
-                color = TextMuted,
-                fontFamily = Barlow,
-                fontWeight = FontWeight.Bold,
-                fontSize = 13.sp,
-                letterSpacing = .35.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                Text(value, color = TextPrimary, fontFamily = Condensed, fontWeight = FontWeight.Bold, fontSize = 31.sp, lineHeight = 36.sp)
-                Text(
-                    helper,
-                    color = TextMuted,
-                    fontFamily = Barlow,
-                    fontWeight = FontWeight.Medium,
-                    fontSize = 13.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f).padding(bottom = 2.dp),
-                )
-            }
-        }
+        Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(17.dp))
+        Text(label, color = TextSecondary, fontFamily = Barlow, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1)
+        Text(value.toString(), color = if (value > 0) accent else TextMuted, fontFamily = Condensed, fontWeight = FontWeight.Bold, fontSize = 19.sp, lineHeight = 20.sp)
     }
 }
 
@@ -389,6 +356,7 @@ private fun MetricCard(
 private fun AppointmentsList(
     state: AppointmentsState,
     rows: List<AppointmentDto>,
+    metrics: AppointmentMetrics,
     onOpen: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -452,6 +420,7 @@ private fun AppointmentsList(
                 )
             }
             HorizontalDivider(color = Hairline)
+            MetricChips(metrics, state.tab, viewModel::setTab)
             AppointmentFilters(state)
             AppointmentTableHeader()
             if (state.loading) {
@@ -647,13 +616,14 @@ private fun AppointmentStatusChip(status: String) {
 }
 
 @Composable
-private fun FollowUpQueue(rows: List<AppointmentDto>, onOpen: (String) -> Unit, modifier: Modifier = Modifier) {
+private fun FollowUpQueue(rows: List<AppointmentDto>, onOpen: (String) -> Unit, onClose: () -> Unit, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     Card(
         modifier = modifier,
-        shape = RoundedCornerShape(17.dp),
+        shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = CardBg),
         border = BorderStroke(1.dp, Hairline),
+        elevation = CardDefaults.cardElevation(defaultElevation = 12.dp),
     ) {
         Column(Modifier.fillMaxSize()) {
             Row(
@@ -669,6 +639,7 @@ private fun FollowUpQueue(rows: List<AppointmentDto>, onOpen: (String) -> Unit, 
                     Text("Due soon and overdue", color = TextMuted, fontFamily = Barlow, fontSize = 14.sp)
                 }
                 CountPill(rows.size, Danger)
+                IconButtonBox(Icons.Outlined.Close, "Close the follow-up queue", onClick = onClose)
             }
             HorizontalDivider(color = Hairline)
             if (rows.isEmpty()) {
@@ -1000,6 +971,26 @@ private fun AppointmentEditorDialog(
 
 @Composable
 private fun AppointmentClientFields(draft: AppointmentDraft, viewModel: AppointmentsViewModel) {
+    val pick = viewModel.state.collectAsState().value.pick
+    // "Select customer" (owner's call, 2026-11-28): the cars ready or finished today first,
+    // one tap fills the client and the car; any other customer is searched, then their car.
+    Surface(
+        onClick = viewModel::openCustomerPick,
+        shape = RoundedCornerShape(14.dp),
+        color = BLUE_SOFT,
+        border = BorderStroke(1.dp, Accent.copy(alpha = .35f)),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp),
+    ) {
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Icon(Icons.Outlined.Person, contentDescription = null, tint = Accent, modifier = Modifier.size(28.dp))
+            Column(Modifier.weight(1f)) {
+                Text(if (draft.customerId == null) "Select customer" else "Select another customer", color = Accent, fontFamily = Barlow, fontWeight = FontWeight.ExtraBold, fontSize = 19.sp)
+                Text("Cars ready or finished today first · fills the client and the car", color = TextSecondary, fontFamily = Barlow, fontSize = 15.sp)
+            }
+            Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = Accent, modifier = Modifier.size(28.dp))
+        }
+    }
+    if (pick != null) CustomerPickDialog(pick, viewModel)
     val (searchOptions, searchActions) = rememberImeFlow(KeyboardOptions(capitalization = KeyboardCapitalization.Words))
     OutlinedTextField(
         value = draft.customerName,
@@ -1078,6 +1069,117 @@ private fun AppointmentClientFields(draft: AppointmentDraft, viewModel: Appointm
                 }
             }
         }
+    }
+}
+
+/**
+ * "Select customer": the search on top (the keyboard would cover anything below it), then
+ * the cars ready or finished today while nothing is typed, or the customers found. A
+ * customer with several cars is asked which one; one car or none fills the booking at once.
+ */
+@Composable
+private fun CustomerPickDialog(pick: CustomerPick, viewModel: AppointmentsViewModel) {
+    Dialog(onDismissRequest = viewModel::closeCustomerPick, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(shape = RoundedCornerShape(20.dp), color = CardBg, modifier = Modifier.width(620.dp).fillMaxHeight(.88f)) {
+            Column(Modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                val chosen = pick.chosen
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        if (chosen != null) "Which car of ${chosen.name}?" else "Select customer",
+                        color = TextPrimary, fontFamily = Barlow, fontWeight = FontWeight.Bold, fontSize = 23.sp,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = viewModel::closeCustomerPick, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Icon(Icons.Outlined.Close, contentDescription = "Close", tint = TextSecondary, modifier = Modifier.size(26.dp))
+                    }
+                }
+                pick.error?.let { Text(it, color = Danger, fontFamily = Barlow, fontSize = 15.sp) }
+                if (chosen != null) {
+                    TextButton(onClick = viewModel::unpickCustomer, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text("← All customers", color = Accent, fontFamily = Barlow, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                    }
+                    if (pick.loadingCars) PickBusy("Loading cars…")
+                    LazyColumn(Modifier.fillMaxWidth().weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(pick.cars, key = { it.id }) { car ->
+                            PickRow(Icons.Outlined.DirectionsCar, car.plate, listOfNotNull(car.make, car.model, car.colour).joinToString(" · ").ifBlank { "—" }, "Choose") { viewModel.pickCar(car) }
+                        }
+                    }
+                } else {
+                    OutlinedTextField(
+                        value = pick.query,
+                        onValueChange = viewModel::setPickQuery,
+                        label = { Text("Any customer — name, mobile or plate", fontFamily = Barlow, fontSize = 16.sp) },
+                        leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null, tint = TextMuted, modifier = Modifier.size(26.dp)) },
+                        trailingIcon = { if (pick.searching) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.5.dp, color = Accent) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        textStyle = TextStyle(fontFamily = Barlow, fontWeight = FontWeight.SemiBold, fontSize = 20.sp, color = TextPrimary),
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+                        colors = appointmentFieldColors(),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    val typed = pick.query.trim().length >= 2
+                    LazyColumn(Modifier.fillMaxWidth().weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (!typed) {
+                            item { PickLabel("READY OR FINISHED TODAY") }
+                            when {
+                                pick.loadingReady -> item { PickBusy("Looking for cars ready or finished…") }
+                                pick.ready.isEmpty() -> item { Text("No car is ready or finished today. Search for the customer above.", color = TextMuted, fontFamily = Barlow, fontSize = 16.sp) }
+                            }
+                            items(pick.ready, key = { "job-" + it.id }) { job ->
+                                PickRow(
+                                    Icons.Outlined.DirectionsCar,
+                                    listOfNotNull(job.customers?.name, job.vehicles?.plate).joinToString(" · ").ifBlank { "—" },
+                                    listOfNotNull(job.vehicles?.make, job.vehicles?.model, job.customers?.phone).joinToString(" · "),
+                                    if (job.status == "ready") "Ready" else "Finished",
+                                ) { viewModel.pickJob(job) }
+                            }
+                        } else {
+                            item { PickLabel("CUSTOMERS") }
+                            items(pick.results, key = { "c-" + it.id }) { c ->
+                                PickRow(Icons.Outlined.Person, c.name, c.phone ?: "No mobile on file", "Choose") { viewModel.pickCustomer(c) }
+                            }
+                            if (!pick.searching && pick.results.isEmpty()) item {
+                                Text("No customer found for “${pick.query.trim()}”.", color = TextMuted, fontFamily = Barlow, fontSize = 16.sp)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PickLabel(text: String) {
+    Text(text, color = TextMuted, fontFamily = Barlow, fontWeight = FontWeight.Bold, fontSize = 13.sp, letterSpacing = 1.2.sp)
+}
+
+@Composable
+private fun PickBusy(text: String) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        CircularProgressIndicator(Modifier.size(20.dp), color = Accent, strokeWidth = 2.dp)
+        Text(text, color = TextSecondary, fontFamily = Barlow, fontSize = 15.sp)
+    }
+}
+
+@Composable
+private fun PickRow(icon: ImageVector, title: String, sub: String, action: String, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 66.dp).clip(RoundedCornerShape(12.dp))
+            .background(Color(0xFFF8FAFD)).border(1.dp, Hairline, RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Box(Modifier.size(44.dp).background(AccentSoft, CircleShape), contentAlignment = Alignment.Center) {
+            Icon(icon, contentDescription = null, tint = Accent, modifier = Modifier.size(24.dp))
+        }
+        Column(Modifier.weight(1f)) {
+            Text(title, color = TextPrimary, fontFamily = Barlow, fontWeight = FontWeight.Bold, fontSize = 19.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (sub.isNotBlank()) Text(sub, color = TextSecondary, fontFamily = Barlow, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Text(action, color = Accent, fontFamily = Barlow, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
     }
 }
 

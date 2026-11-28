@@ -160,8 +160,9 @@ private fun CustomerCard(s: IntakeState, vm: IntakeViewModel) {
                     }
                     FormInput(s.nName, vm::setNName, if (s.nIsCompany) "Company name" else "Full name")
                     FormInput(s.nPhone, vm::setNPhone, "Mobile — 5xxx xxxx")
+                    // Email for everyone: it prefills the quote and the invoice sent by email.
+                    FormInput(s.nEmail, vm::setNEmail, "Email")
                     if (s.nIsCompany) {
-                        FormInput(s.nEmail, vm::setNEmail, "Email")
                         FormInput(s.nAddress, vm::setNAddress, "Address")
                         Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                             FormInput(s.nBrn, vm::setNBrn, "BRN", Modifier.weight(1f))

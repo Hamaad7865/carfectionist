@@ -100,7 +100,19 @@ data class IntakeState(
     // "Yan Toinette" and four "Lucas Lutchmoodoo", each with a made-up plate.
     val existingCustomer: CustomerEntity? = null,
     val plateTaken: mu.carfection.pos.core.network.PlateHolder? = null,
+    // The tyre intake prices the visit: tyres and extra services picked from the catalogue
+    // (the four main services come from their ticks), plus what pricing them needs.
+    val extras: List<mu.carfection.pos.core.data.IntakeItem> = emptyList(),
+    val itemPickerOpen: Boolean = false,
+    val pickerTyres: Boolean = true, // which tab the picker opens on
+    // A main service's quantity when staff set it by hand (owner, 2026-11-28: balancing is
+    // not always every wheel). Absent = the wheel count, or one for a once-per-car service.
+    val serviceQty: Map<TyreIntakeService, Int> = emptyMap(),
+    val products: List<mu.carfection.pos.core.database.ProductEntity> = emptyList(),
+    val pricing: IntakePricing = IntakePricing(),
 ) {
+    /** The visit's quote as it stands: tyres, ticked services, extra services. */
+    val rows: List<IntakeRow> get() = intakeRows(this, products)
     /** The car whose tab is open. Everything in the condition panel belongs to this one. */
     val vehicle: VehicleDto? get() = picked.firstOrNull { it.id == activeId } ?: picked.firstOrNull()
     val markers: List<DamageMarker> get() = vehicle?.let { markersByCar[it.id] }.orEmpty()
@@ -128,6 +140,16 @@ class IntakeViewModel @Inject constructor(
 
     init {
         viewModelScope.launch { catalog.customers.collect { allCustomers = it } }
+        viewModelScope.launch { catalog.products.collect { p -> _s.update { it.copy(products = p) } } }
+        viewModelScope.launch { catalog.pricesInclVatFlow.collect { v -> _s.update { it.copy(pricing = it.pricing.copy(inclVat = v)) } } }
+        viewModelScope.launch { catalog.carwashPctFlow.collect { v -> _s.update { it.copy(pricing = it.pricing.copy(carwashPct = v)) } } }
+        viewModelScope.launch { catalog.policyDefaultsFlow.collect { v -> _s.update { it.copy(pricing = it.pricing.copy(policyDefaults = v)) } } }
+        viewModelScope.launch {
+            val cached = catalog.tillCompanies()
+            _s.update { it.copy(pricing = it.pricing.copy(companies = cached)) }
+            val fresh = runCatching { catalog.refreshTillCompanies() }.getOrDefault(cached)
+            _s.update { it.copy(pricing = it.pricing.copy(companies = fresh)) }
+        }
         viewModelScope.launch {
             captures.results.collect { r ->
                 if (r.target == "intake") { addPhoto(r.file.readBytes()); runCatching { r.file.delete() } }
@@ -324,9 +346,9 @@ class IntakeViewModel @Inject constructor(
             it.copy(
                 customer = c, query = "", results = emptyList(), vehicles = emptyList(),
                 picked = emptyList(), activeId = null, markersByCar = emptyMap(), photosByCar = emptyMap(),
-                tyreServices = emptySet(), tyreSize = "", wheelPosition = WheelPosition.ALL,
-                tyreQuantity = 4, priority = IntakePriority.NORMAL, odometer = "", concern = "",
-                keysReceived = false, photoUploading = false,
+                // The work and its quote stay: they are often ticked before the customer is
+                // found (2026-11-28). Changing customer (clearCustomer) still starts over.
+                odometer = "", photoUploading = false,
             )
         }
         viewModelScope.launch { runCatching { api.fetchVehicles(c.id) }.onSuccess { vs -> _s.update { it.copy(vehicles = vs) } } }
@@ -338,7 +360,7 @@ class IntakeViewModel @Inject constructor(
             markersByCar = emptyMap(), photosByCar = emptyMap(), addVehOpen = false,
             tyreServices = emptySet(), tyreSize = "", wheelPosition = WheelPosition.ALL,
             tyreQuantity = 4, priority = IntakePriority.NORMAL, odometer = "", concern = "",
-            keysReceived = false, photoUploading = false,
+            keysReceived = false, photoUploading = false, extras = emptyList(), serviceQty = emptyMap(),
         )
     }
 
@@ -351,8 +373,15 @@ class IntakeViewModel @Inject constructor(
     fun toggleTyreService(service: TyreIntakeService) = _s.update {
         it.copy(
             tyreServices = if (service in it.tyreServices) it.tyreServices - service else it.tyreServices + service,
+            serviceQty = it.serviceQty - service,
             error = null,
         )
+    }
+
+    /** Set a ticked main service's quantity by hand; zero unticks it. */
+    fun setServiceQty(service: TyreIntakeService, qty: Int) = _s.update {
+        if (qty <= 0) it.copy(tyreServices = it.tyreServices - service, serviceQty = it.serviceQty - service)
+        else it.copy(serviceQty = it.serviceQty + (service to qty.coerceAtMost(99)))
     }
     fun setTyreSize(v: String) = _s.update { it.copy(tyreSize = v) }
     fun setWheelPosition(v: WheelPosition) = _s.update {
@@ -489,6 +518,7 @@ class IntakeViewModel @Inject constructor(
                 // fields are prefilled instead of staff retyping them off the customer's card.
                 customerPhone = c.phone, customerEmail = c.email,
                 cars = cars,
+                items = intakeItems(st.rows),
                 workRequest = st.tyreServices.takeIf { it.isNotEmpty() }?.let { services ->
                     mu.carfection.pos.core.data.IntakeWorkRequest(
                         services = services.map { it.label },
@@ -503,11 +533,33 @@ class IntakeViewModel @Inject constructor(
                 },
             ),
         )
-        _s.value = IntakeState()
+        _s.value = fresh()
         return true
     }
 
-    fun reset() { _s.value = IntakeState() }
+    fun reset() { _s.value = fresh() }
+
+    /** A blank intake that keeps the catalogue and pricing — those are the shop's, not the visit's. */
+    private fun fresh() = _s.value.let { IntakeState(products = it.products, pricing = it.pricing) }
+
+    fun openItemPicker(tyres: Boolean = true) = _s.update { it.copy(itemPickerOpen = true, pickerTyres = tyres) }
+    fun closeItemPicker() = _s.update { it.copy(itemPickerOpen = false) }
+
+    /** Add a tyre or service from the picker; a tyre comes in at the tyre quantity. Again = one more. */
+    fun addExtra(p: mu.carfection.pos.core.database.ProductEntity) = _s.update { st ->
+        val i = st.extras.indexOfFirst { it.productId == p.id }
+        if (i >= 0) st.copy(extras = st.extras.mapIndexed { j, e -> if (j == i) e.copy(qty = e.qty + 1) else e })
+        else st.copy(extras = st.extras + mu.carfection.pos.core.data.IntakeItem(p.id, if (p.kind == "service") 1 else st.tyreQuantity))
+    }.also {
+        // A tyre picked before the size was typed fills the size in: it is the tyre's own.
+        val size = p.tyreSize?.let(mu.carfection.pos.core.catalog.TyreSizes::format)
+        if (size != null) _s.update { st -> if (st.tyreSize.isBlank()) st.copy(tyreSize = size) else st }
+    }
+
+    /** Change an extra's quantity; zero takes it off. */
+    fun setExtraQty(productId: String, qty: Int) = _s.update { st ->
+        st.copy(extras = if (qty <= 0) st.extras.filterNot { it.productId == productId } else st.extras.map { if (it.productId == productId) it.copy(qty = qty.coerceAtMost(99)) else it })
+    }
 
     fun summary(s: IntakeState): String = when {
         s.customer == null -> "Pick a customer to begin."

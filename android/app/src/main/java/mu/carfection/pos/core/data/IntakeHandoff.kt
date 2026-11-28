@@ -43,6 +43,9 @@ data class IntakeWorkRequest(
         }.joinToString(" · ")
 }
 
+/** One catalogue item the intake priced, at its quantity — becomes a line on the quote. */
+data class IntakeItem(val productId: String, val qty: Int)
+
 /**
  * What reception hands the quote builder: the picked customer and EVERY car they brought
  * in on this visit. Markers and photos are stamped onto each car's job when the quote is
@@ -60,6 +63,10 @@ data class IntakeHandoff(
     val customerEmail: String? = null,
     val cars: List<HandoffCar>,
     val workRequest: IntakeWorkRequest? = null,
+    // The tyre intake prices the visit itself (owner, 2026-11-28): the ticked services and
+    // the tyres/extra services picked there arrive as the quote's lines. Empty from the
+    // Carfectionist intake, whose quote still starts blank.
+    val items: List<IntakeItem> = emptyList(),
 ) {
     /** The first car — what a single-car quote builds on, exactly as it always did. */
     val vehicleId: String get() = cars.first().vehicleId

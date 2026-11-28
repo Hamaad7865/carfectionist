@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonArray
@@ -290,6 +291,26 @@ fun shouldFirePendingBill(pendingArmed: Boolean, armedQuoteId: String?, openQuot
     pendingArmed && linesLoaded && armedQuoteId != null && armedQuoteId == openQuoteId
 
 /**
+ * A brand-new quote is in no visit and under no company yet. Both were kept from the quote
+ * open before it, so a new draft listed the last visit's quotes under "This visit" (their
+ * "open →" led to the old quote), counted them on Send, refused billing as a split visit,
+ * and put a hand-typed line under the last quote's company.
+ */
+internal fun QuoteState.withoutLastVisit(): QuoteState = copy(docCompanyId = null, checkoutGroupId = null)
+
+/**
+ * The picked customer's contact as the server has it, for the Send pop-up: an email or mobile
+ * on file wins over what the tablet's own list held (it may be older than an edit in
+ * Contacts); a blank keeps it; an answer for a customer no longer on the quote is dropped.
+ */
+internal fun QuoteState.withFreshContact(customerId: String, fresh: mu.carfection.pos.core.network.CustomerDto?): QuoteState =
+    if (fresh == null || this.customerId != customerId) this
+    else copy(
+        customerEmail = fresh.email?.trim()?.takeIf { it.isNotEmpty() } ?: customerEmail,
+        customerPhone = fresh.phone?.trim()?.takeIf { it.isNotEmpty() } ?: customerPhone,
+    )
+
+/**
  * When a goods-only quote may wait to be billed.
  *
  * Work starts a job, and the job carries the billing — but goods over the counter have
@@ -487,6 +508,7 @@ data class QuoteState(
     val newVehModel: String = "",
     val newCustName: String = "",
     val newCustPhone: String = "",
+    val newCustEmail: String = "",
     val tab: String = "All", // the selected CATEGORY (same rail as Checkout)
     val kindFilter: KindFilter = KindFilter.ALL, // Products / Services toggle (mirrors the web builder)
     val query: String = "", // product search (name or scanned barcode)
@@ -806,7 +828,31 @@ class QuoteViewModel @Inject constructor(
         collectOpenRequests()
         // Reception hands over a customer+vehicle (+condition) — open a fresh builder on it.
         viewModelScope.launch {
-            intakeBus.pending.collect { h -> if (h != null) { intakeBus.consume(); beginFromIntake(h) } }
+            intakeBus.pending.collect { h ->
+                if (h == null) return@collect
+                intakeBus.consume()
+                // The tyre intake priced the visit: its items become the opening lines. Read the
+                // catalogue and pricing rules straight from the store — this builder may have
+                // been created a moment ago, before its own collectors filled the state.
+                val lines = if (h.items.isEmpty()) emptyList() else {
+                    val pricing = mu.carfection.pos.feature.intake.IntakePricing(
+                        inclVat = catalog.pricesInclVatFlow.first(),
+                        carwashPct = catalog.carwashPctFlow.first(),
+                        policyDefaults = catalog.policyDefaultsFlow.first(),
+                    )
+                    mu.carfection.pos.feature.intake.intakeQuoteLines(h.items, catalog.products.first(), pricing)
+                        // On the first car's section, as the builder's own lineCarId would put them:
+                        // no car on a one-car quote, the first car when several came in.
+                        .map { it.copy(vehicleId = if (h.cars.size > 1) h.vehicleId else null) }
+                }
+                beginFromIntake(h, lines)
+                // The email and mobile as the server has them now (the tablet's list can be
+                // older than an edit in Contacts), for the Send pop-up.
+                h.customerId?.let { id ->
+                    val fresh = api.fetchCustomerContact(id)
+                    _s.update { it.withFreshContact(id, fresh) }
+                }
+            }
         }
         // Activity-scoped: drop one operator's in-progress builder (customer, lines, accept panel)
         // when they sign out, so the next operator can't issue against a stranger's draft.
@@ -841,8 +887,8 @@ class QuoteViewModel @Inject constructor(
 
     // The phone rides in from intake so the WhatsApp field is prefilled on a brand-new quote,
     // exactly as it already is on one reopened from the list.
-    private fun beginFromIntake(h: IntakeHandoff) = _s.update {
-        it.copy(
+    private fun beginFromIntake(h: IntakeHandoff, lines: List<QuoteLine> = emptyList()) = _s.update {
+        it.withoutLastVisit().copy(
             mode = QuoteMode.BUILDER, quoteId = null, ref = "New quote", status = "draft",
             // A fresh handoff is a different document — never an amend in progress.
             amending = false,
@@ -852,7 +898,7 @@ class QuoteViewModel @Inject constructor(
             // the open section, so the first thing priced lands on the first car.
             cars = h.cars.map { c -> QuoteCar(c.vehicleId, c.plate, c.label) },
             activeCarId = h.cars.first().vehicleId,
-            lines = emptyList(), acceptOpen = false, crew = emptyList(), startAt = null,
+            lines = lines, acceptOpen = false, crew = emptyList(), startAt = null,
             // A deposit % or time estimate picked on the PREVIOUS quote's accept panel must
             // not ride into this fresh one — it would raise a deposit invoice and stamp a job
             // ETA this customer never agreed to (audit #7).
@@ -991,7 +1037,7 @@ class QuoteViewModel @Inject constructor(
     // ── standalone quote ──────────────────────────────────────────────────────
     /** Start a quote with no intake behind it: pick the customer, then the car. */
     fun newQuote() = _s.update {
-        it.copy(
+        it.withoutLastVisit().copy(
             mode = QuoteMode.BUILDER, quoteId = null, ref = "New quote", status = "draft",
             // A fresh builder is a different document — never an amend in progress.
             amending = false,
@@ -1029,7 +1075,7 @@ class QuoteViewModel @Inject constructor(
             val remote = api.searchCustomers(query, limit = 20) + api.searchCustomersByPlate(query)
             val seen = local.map { it.id }.toMutableSet()
             val merged = local + remote.filter { seen.add(it.id) }
-                .map { mu.carfection.pos.core.database.CustomerEntity(it.id, it.name, it.phone) }
+                .map { mu.carfection.pos.core.database.CustomerEntity(it.id, it.name, it.phone, it.email) }
             if (_s.value.pickQuery.trim().lowercase() == query) {
                 _s.update { it.copy(pickResults = mu.carfection.pos.core.data.rankedCustomerMatches(merged, query, 8), pickSearching = false) }
             }
@@ -1039,7 +1085,9 @@ class QuoteViewModel @Inject constructor(
     fun pickQuoteCustomer(c: mu.carfection.pos.core.database.CustomerEntity) {
         _s.update {
             it.copy(
-                customerId = c.id, who = c.name, customerPhone = c.phone,
+                // The email rides with the customer, so Send by email is filled in (it was
+                // left empty: the picker never passed it on).
+                customerId = c.id, who = c.name, customerPhone = c.phone, customerEmail = c.email,
                 // The car MUST go with the customer. Changing who a draft is for while leaving
                 // the previous customer's vehicle attached would save one person's quote against
                 // another person's car — the same wrong-record failure that stranded a live job.
@@ -1049,6 +1097,11 @@ class QuoteViewModel @Inject constructor(
         }
         viewModelScope.launch {
             runCatching { api.fetchVehicles(c.id) }.onSuccess { vs -> _s.update { it.copy(pickVehicles = vs) } }
+        }
+        // The tablet's list can be older than an email just added in Contacts: ask the server.
+        viewModelScope.launch {
+            val fresh = api.fetchCustomerContact(c.id)
+            _s.update { it.withFreshContact(c.id, fresh) }
         }
     }
 
@@ -1136,7 +1189,7 @@ class QuoteViewModel @Inject constructor(
 
     /** Step back to the customer list — the picked one was the wrong same-named record. */
     fun clearPickedCustomer() = _s.update {
-        it.copy(customerId = null, who = "", customerPhone = null, vehicleId = null, vehPlate = null, veh = "",
+        it.copy(customerId = null, who = "", customerPhone = null, customerEmail = null, vehicleId = null, vehPlate = null, veh = "",
             pickVehicles = emptyList(), pickResults = emptyList(), pickQuery = "")
     }
     fun reopenPicker() = _s.update { it.copy(pickerOpen = true, pickQuery = "", pickResults = emptyList()) }
@@ -1738,10 +1791,11 @@ class QuoteViewModel @Inject constructor(
     fun toggleNewCust(open: Boolean) = _s.update {
         // Seed the name from whatever they already typed in the search box — they have just
         // told us who they are looking for.
-        it.copy(newCustOpen = open, newCustName = if (open) it.pickQuery.trim() else "", newCustPhone = "", error = null)
+        it.copy(newCustOpen = open, newCustName = if (open) it.pickQuery.trim() else "", newCustPhone = "", newCustEmail = "", error = null)
     }
     fun setNewCustName(v: String) = _s.update { it.copy(newCustName = v) }
     fun setNewCustPhone(v: String) = _s.update { it.copy(newCustPhone = v) }
+    fun setNewCustEmail(v: String) = _s.update { it.copy(newCustEmail = v) }
 
     /**
      * Create the customer and carry straight on to their car — the point is to not leave the
@@ -1758,9 +1812,9 @@ class QuoteViewModel @Inject constructor(
             viewModelScope.launch {
                 val hit = api.findExistingCustomer(name, st.newCustPhone.trim().ifBlank { null })
                 if (hit != null) {
-                    val entity = mu.carfection.pos.core.database.CustomerEntity(hit.id, hit.name, hit.phone)
+                    val entity = mu.carfection.pos.core.database.CustomerEntity(hit.id, hit.name, hit.phone, hit.email ?: st.newCustEmail.trim().ifBlank { null })
                     runCatching { catalog.cacheCustomer(entity) }
-                    _s.update { it.copy(busy = false, newCustOpen = false, newCustName = "", newCustPhone = "") }
+                    _s.update { it.copy(busy = false, newCustOpen = false, newCustName = "", newCustPhone = "", newCustEmail = "") }
                     pickQuoteCustomer(entity)
                 } else {
                     _s.update { it.copy(busy = false) }
@@ -1777,14 +1831,15 @@ class QuoteViewModel @Inject constructor(
                     mu.carfection.pos.core.network.NewCustomerDto(
                         tenantId = tenant, name = name,
                         phone = st.newCustPhone.trim().ifBlank { null },
+                        email = st.newCustEmail.trim().ifBlank { null },
                     ),
                 )
             }.onSuccess { c ->
-                val entity = mu.carfection.pos.core.database.CustomerEntity(c.id, c.name, c.phone)
+                val entity = mu.carfection.pos.core.database.CustomerEntity(c.id, c.name, c.phone, c.email)
                 // Into the local cache too, so the very next search finds them instead of
                 // inviting whoever is standing there to create them a second time.
                 runCatching { catalog.cacheCustomer(entity) }
-                _s.update { it.copy(busy = false, newCustOpen = false, newCustName = "", newCustPhone = "") }
+                _s.update { it.copy(busy = false, newCustOpen = false, newCustName = "", newCustPhone = "", newCustEmail = "") }
                 pickQuoteCustomer(entity)
             }.onFailure { e -> _s.update { it.copy(busy = false, error = e.uiMessage()) } }
         }

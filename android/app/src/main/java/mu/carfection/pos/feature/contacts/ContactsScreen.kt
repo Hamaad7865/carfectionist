@@ -617,6 +617,7 @@ private fun NewCustomerDialog(s: ContactsState, vm: ContactsViewModel) {
                 Modifier.fillMaxWidth(), height = 48.dp, bg = Inset,
             )
             FilledInput(s.newPhone, vm::setNewPhone, "Phone", Modifier.fillMaxWidth(), height = 48.dp, bg = Inset)
+            FilledInput(s.newEmail, vm::setNewEmail, "Email — prefills quotes and invoices sent by email", Modifier.fillMaxWidth(), height = 48.dp, bg = Inset)
             FilledInput(s.newAddress, vm::setNewAddress, "Address — street, town", Modifier.fillMaxWidth(), height = 48.dp, bg = Inset)
             if (s.newIsCompany) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {

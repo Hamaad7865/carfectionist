@@ -24,6 +24,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -977,10 +980,15 @@ private fun TotalRow(label: String, value: String, color: Color, big: Boolean = 
  */
 @Composable
 private fun PaymentPad(s: CounterUiState, vm: CounterViewModel) {
+    // The dialog's window runs under the navigation bar, but the insets it reports there are
+    // zero, so navigationBarsPadding() inside it did nothing and the bottom of all three cards
+    // ("Total incl. tax", the Record button, "Void this invoice") sat behind the gesture bar
+    // (2026-11-28). The activity's own inset is right — read it here and pad by it.
+    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     Dialog(onDismissRequest = vm::closePad, properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false)) {
         Box(Modifier.fillMaxSize().background(ScreenBg)) {
             // Extra bottom gap so the three cards' rounded corners clear the screen edge / gesture bar.
-            Column(Modifier.fillMaxSize().navigationBarsPadding().padding(start = 16.dp, top = 14.dp, end = 16.dp, bottom = 26.dp)) {
+            Column(Modifier.fillMaxSize().padding(bottom = navBottom).padding(start = 16.dp, top = 14.dp, end = 16.dp, bottom = 26.dp)) {
                 // top bar — bill identity + back
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Box(

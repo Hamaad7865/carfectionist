@@ -47,8 +47,16 @@ class PosApi @Inject constructor(private val client: SupabaseClient) {
 
     suspend fun fetchCustomers(): List<CustomerDto> =
         client.postgrest.from("customers")
-            .select(Columns.raw("id, name, phone, points_balance"))
+            .select(Columns.raw("id, name, phone, email, points_balance"))
             .decodeList()
+
+    /** One customer's mobile and email as they are now — what a send pop-up offers (null: unreachable). */
+    suspend fun fetchCustomerContact(id: String): CustomerDto? = runCatching {
+        client.postgrest.from("customers")
+            .select(Columns.raw("id, name, phone, email")) { filter { eq("id", id) } }
+            .decodeList<CustomerDto>()
+            .firstOrNull()
+    }.getOrNull()
 
     suspend fun fetchSettings(): BusinessSettingsDto =
         client.postgrest.from("business_settings")
@@ -67,7 +75,7 @@ class PosApi @Inject constructor(private val client: SupabaseClient) {
         val safe = term.trim().replace("%", "").replace(",", " ")
         if (safe.length < 2) return@runCatching emptyList()
         client.postgrest.from("customers")
-            .select(Columns.raw("id, name, phone")) {
+            .select(Columns.raw("id, name, phone, email")) {
                 filter { or { ilike("name", "%$safe%"); ilike("phone", "%$safe%") } }
                 order("name", io.github.jan.supabase.postgrest.query.Order.ASCENDING)
                 limit(limit)
@@ -86,7 +94,7 @@ class PosApi @Inject constructor(private val client: SupabaseClient) {
         val safe = plate.trim().replace("%", "").replace(",", " ")
         if (safe.length < 2) return@runCatching emptyList()
         client.postgrest.from("vehicles")
-            .select(Columns.raw("plate, customers(id, name, phone)")) {
+            .select(Columns.raw("plate, customers(id, name, phone, email)")) {
                 filter { ilike("plate", "%$safe%") }
                 limit(limit)
             }
@@ -111,7 +119,7 @@ class PosApi @Inject constructor(private val client: SupabaseClient) {
         val p = phone?.trim()?.takeIf { it.isNotBlank() }
         if (n.isBlank() && p == null) return@runCatching null
         val hits = client.postgrest.from("customers")
-            .select(Columns.raw("id, name, phone")) {
+            .select(Columns.raw("id, name, phone, email")) {
                 filter {
                     or {
                         if (p != null) eq("phone", p)
@@ -805,6 +813,19 @@ class PosApi @Inject constructor(private val client: SupabaseClient) {
                 order("created_at", io.github.jan.supabase.postgrest.query.Order.DESCENDING)
             }
             .decodeList()
+
+    /**
+     * The jobs ready now, and those finished since [finishedSinceIso] (the start of today),
+     * with the customer and car they were for — the top of a booking's "Select customer".
+     */
+    suspend fun fetchReadyOrFinishedJobs(finishedSinceIso: String): List<JobBoardDto> {
+        // Two plain reads rather than one or/and tree: a ready car is never left out however
+        // long it has waited, and readyNow sorts and de-duplicates the two together.
+        val cols = Columns.raw("id, status, customer_id, vehicle_id, ready_at, delivered_at, customers(name, phone), vehicles(plate, make, model, color)")
+        val ready = client.postgrest.from("jobs").select(cols) { filter { eq("status", "ready") } }.decodeList<JobBoardDto>()
+        val finished = client.postgrest.from("jobs").select(cols) { filter { eq("status", "delivered"); gte("delivered_at", finishedSinceIso) } }.decodeList<JobBoardDto>()
+        return ready + finished
+    }
 
     /**
      * One customer's whole book of work — the Contacts history screen. Same embeds the

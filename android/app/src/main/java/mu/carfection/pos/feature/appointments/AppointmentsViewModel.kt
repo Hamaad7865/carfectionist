@@ -54,6 +54,8 @@ data class AppointmentDraft(
     val service: String = "Wheel alignment",
     val durationMinutes: String = "45",
     val notes: String = "",
+    /** The ready or finished job this booking was filled from (withJob): another pick forgets it. */
+    val fromJobId: String? = null,
 )
 
 data class AppointmentsState(
@@ -68,6 +70,8 @@ data class AppointmentsState(
     val error: String? = null,
     val toast: String? = null,
     val goToJobs: Boolean = false,
+    /** "Select customer" open over the booking (BookingCustomerPick.kt). */
+    val pick: CustomerPick? = null,
 )
 
 @HiltViewModel
@@ -83,6 +87,7 @@ class AppointmentsViewModel @Inject constructor(
 
     private var loadGeneration = 0
     private var customerSearch: Job? = null
+    private var pickSearch: Job? = null
 
     init {
         viewModelScope.launch {
@@ -133,49 +138,100 @@ class AppointmentsViewModel @Inject constructor(
 
     fun openNew() {
         customerSearch?.cancel()
-        _state.update { it.copy(editor = AppointmentDraft(), detailId = null, error = null) }
+        _state.update { it.copy(editor = AppointmentDraft(), detailId = null, error = null, pick = null) }
     }
 
     private fun openFromFinishedJob(job: mu.carfection.pos.core.network.JobBoardDto) {
-        val customerId = job.customerId ?: return
-        val vehicleId = job.vehicleId ?: return
-        val customer = CustomerDto(
-            id = customerId,
-            name = job.customers?.name.orEmpty(),
-            phone = job.customers?.phone,
-        )
-        val vehicle = VehicleDto(
-            id = vehicleId,
-            plate = job.vehicles?.plate.orEmpty(),
-            make = job.vehicles?.make,
-            model = job.vehicles?.model,
-            colour = job.vehicles?.colour,
-        )
-        val finishedAt = job.deliveredAt ?: job.readyAt
-        val alignedOn = finishedAt?.let(::parseLocalDate)
-            ?: LocalDate.now(APPOINTMENT_ZONE)
+        if (job.customerId == null || job.vehicleId == null) return
+        customerSearch?.cancel()
         _state.update {
             it.copy(
-                editor = AppointmentDraft(
-                    customerId = customerId,
-                    customerName = customer.name,
-                    customerPhone = customer.phone.orEmpty(),
-                    customerMatches = listOf(customer),
-                    vehicleId = vehicleId,
-                    vehicleOptions = listOf(vehicle),
-                    regNo = vehicle.plate,
-                    make = vehicle.make.orEmpty(),
-                    model = vehicle.model.orEmpty(),
-                    colour = vehicle.colour.orEmpty(),
-                    alignedOn = alignedOn,
+                // The same filling as a ready job tapped in "Select customer" (withJob).
+                editor = AppointmentDraft().withJob(job).copy(
                     service = job.notes.orEmpty().ifBlank { "Wheel alignment" },
                     durationMinutes = job.estimatedMinutes?.toString() ?: "45",
-                    notes = "Follow-up from JOB-${job.id.take(8).uppercase(Locale.ROOT)}",
                 ),
                 detailId = null,
                 error = null,
+                pick = null,
             )
         }
+    }
+
+    // ── "Select customer" (BookingCustomerPick.kt) ───────────────────────────────
+    fun openCustomerPick() {
+        if (_state.value.editor == null) return
+        pickSearch?.cancel()
+        _state.update { it.copy(pick = CustomerPick()) }
+        viewModelScope.launch {
+            val today = LocalDate.now(APPOINTMENT_ZONE)
+            val since = today.atStartOfDay(APPOINTMENT_ZONE).toInstant().toString()
+            runCatching { api.fetchReadyOrFinishedJobs(since) }
+                .onSuccess { rows -> updatePick { copy(ready = readyNow(rows, today), loadingReady = false) } }
+                .onFailure { e -> updatePick { copy(loadingReady = false, error = e.uiMessage()) } }
+        }
+    }
+
+    fun closeCustomerPick() {
+        pickSearch?.cancel()
+        _state.update { it.copy(pick = null) }
+    }
+
+    fun setPickQuery(query: String) {
+        pickSearch?.cancel()
+        val term = query.trim()
+        updatePick { copy(query = query, chosen = null, cars = emptyList(), searching = term.length >= 2, results = if (term.length >= 2) results else emptyList()) }
+        if (term.length < 2) return
+        pickSearch = viewModelScope.launch {
+            delay(250)
+            runCatching {
+                coroutineScope {
+                    val byName = async { api.searchCustomers(term) }
+                    val byPlate = async { api.searchCustomersByPlate(term) }
+                    (byName.await() + byPlate.await()).distinctBy(CustomerDto::id)
+                }
+            }
+                .onSuccess { rows -> updatePick { if (this.query.trim() != term) this else copy(results = rows, searching = false) } }
+                .onFailure { e -> updatePick { if (this.query.trim() != term) this else copy(searching = false, error = e.uiMessage()) } }
+        }
+    }
+
+    /** A ready or finished job: its customer and car fill the booking at once. */
+    fun pickJob(job: mu.carfection.pos.core.network.JobBoardDto) {
+        customerSearch?.cancel()
+        _state.update { it.copy(editor = it.editor?.withJob(job), pick = null) }
+    }
+
+    /** A searched customer: one car (or none) fills the booking; several are asked. */
+    fun pickCustomer(customer: CustomerDto) {
+        updatePick { copy(chosen = customer, cars = emptyList(), loadingCars = true, error = null) }
+        viewModelScope.launch {
+            runCatching { api.fetchVehicles(customer.id) }
+                .onSuccess { cars ->
+                    if (_state.value.pick?.chosen?.id != customer.id) return@onSuccess
+                    if (cars.size <= 1) {
+                        customerSearch?.cancel()
+                        _state.update { it.copy(editor = it.editor?.withCustomer(customer, cars, cars.singleOrNull()), pick = null) }
+                    } else {
+                        updatePick { copy(cars = cars, loadingCars = false) }
+                    }
+                }
+                .onFailure { e -> updatePick { if (chosen?.id != customer.id) this else copy(loadingCars = false, error = e.uiMessage()) } }
+        }
+    }
+
+    fun pickCar(car: VehicleDto) {
+        val p = _state.value.pick ?: return
+        val customer = p.chosen ?: return
+        customerSearch?.cancel()
+        _state.update { it.copy(editor = it.editor?.withCustomer(customer, p.cars, car), pick = null) }
+    }
+
+    /** From a customer's cars back to the search. */
+    fun unpickCustomer() = updatePick { copy(chosen = null, cars = emptyList(), loadingCars = false) }
+
+    private fun updatePick(block: CustomerPick.() -> CustomerPick) {
+        _state.update { it.copy(pick = it.pick?.block()) }
     }
 
     fun edit(id: String) {
@@ -228,16 +284,18 @@ class AppointmentsViewModel @Inject constructor(
 
     fun closeEditor() {
         customerSearch?.cancel()
-        _state.update { it.copy(editor = null, saving = false, error = null) }
+        pickSearch?.cancel()
+        _state.update { it.copy(editor = null, saving = false, error = null, pick = null) }
     }
 
-    fun openDetail(id: String) = _state.update { it.copy(detailId = id, editor = null) }
+    fun openDetail(id: String) = _state.update { it.copy(detailId = id, editor = null, pick = null) }
     fun closeDetail() = _state.update { it.copy(detailId = null) }
 
     fun setCustomerName(name: String) {
         _state.update {
             it.copy(
-                editor = it.editor?.copy(
+                // another client typed: nothing of the job the booking was filled from stays
+                editor = it.editor?.forgetJob()?.copy(
                     customerId = null,
                     customerName = name,
                     customerMatches = emptyList(),
@@ -259,7 +317,7 @@ class AppointmentsViewModel @Inject constructor(
         val generationDraft = customer
         _state.update {
             it.copy(
-                editor = it.editor?.copy(
+                editor = it.editor?.forgetJob()?.copy(
                     customerId = customer.id,
                     customerName = customer.name,
                     customerPhone = customer.phone.orEmpty(),

@@ -78,10 +78,8 @@ internal fun CompanyMark(part: CompanyPart?) {
 @Composable
 internal fun CompanySplitTotals(s: QuoteState, parts: List<CompanyPart>, modifier: Modifier = Modifier) {
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
-            if (s.status == "draft" || s.amending) "Goes out as ${parts.size} quotes, one per company" else "${parts.size} quotes, one per company",
-            fontFamily = Barlow, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = TextPrimary,
-        )
+        // No "goes out as N quotes, one per company" heading and no legal names (owner,
+        // 2026-11-28): each block is named by what it holds — Tyres, Services.
         // Takes whatever height the card has left; a longer quote scrolls inside it, so
         // "Customer pays in all" and the Accept / Save buttons never get pushed off the card.
         Column(
@@ -96,7 +94,7 @@ internal fun CompanySplitTotals(s: QuoteState, parts: List<CompanyPart>, modifie
                         .padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(part.company.legalName, fontFamily = Barlow, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = TextPrimary,
+                    Text(s.groupLabel(part.lineIndexes), fontFamily = Barlow, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = TextPrimary,
                         maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                     Text(formatMUR(part.totals.totalCents), fontFamily = Condensed, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = c.ink)
                 }
@@ -128,15 +126,7 @@ private fun CompanyBlock(s: QuoteState, part: CompanyPart) {
         Modifier.fillMaxWidth().background(c.tint, shape).border(1.dp, c.border, shape).padding(horizontal = 12.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Box(Modifier.size(26.dp).background(c.soft, RoundedCornerShape(8.dp)), contentAlignment = Alignment.Center) {
-                Text(companyLabel(part.company).trim().take(1).uppercase(), fontFamily = Condensed, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = c.ink)
-            }
-            Column(Modifier.weight(1f)) {
-                Text(part.company.legalName, fontFamily = Barlow, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(if (part.company.vatRegistered) "VAT registered" else "not VAT registered", fontFamily = Mono, fontSize = 10.sp, color = TextMuted)
-            }
-        }
+        Text(s.groupLabel(part.lineIndexes).uppercase(), fontFamily = Barlow, fontWeight = FontWeight.ExtraBold, fontSize = 11.5.sp, letterSpacing = 1.sp, color = c.ink)
         part.lineIndexes.forEachIndexed { k, i ->
             val line = s.lines.getOrNull(i) ?: return@forEachIndexed
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

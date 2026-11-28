@@ -1,5 +1,6 @@
 package mu.carfection.pos.feature.intake
 
+import androidx.compose.runtime.remember
 import androidx.compose.material.icons.automirrored.outlined.List
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -82,6 +83,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
+import mu.carfection.pos.core.catalog.TyreSizes
+import mu.carfection.pos.core.data.IntakeItem
+import mu.carfection.pos.core.money.formatMUR
 import mu.carfection.pos.ui.FilledInput
 import mu.carfection.pos.ui.LocalPhotoCapture
 import mu.carfection.pos.ui.newCaptureFile
@@ -124,8 +128,10 @@ internal fun TyreIntakeScreen(
         ) {
             IntakeHeading(state, viewModel)
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                // The quote is a rail down the right (owner, 2026-11-28): it builds as services are
+                // ticked, and its total and "Start quotation" never scroll out of reach.
                 if (maxWidth >= 1080.dp) {
-                    Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                         Column(
                             Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()),
                             verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -138,10 +144,10 @@ internal fun TyreIntakeScreen(
                                 CustomerStep(state, viewModel, Modifier.weight(1f))
                                 VehicleStep(state, viewModel, Modifier.weight(1f))
                             }
-                            WorkRequestStep(state, viewModel)
+                            WorkRequestStep(state, viewModel, onStartQuote, quoteInline = false)
                             state.error?.let { IntakeError(it) }
                         }
-                        IntakeSummary(state, viewModel, onStartQuote, Modifier.width(350.dp).fillMaxHeight())
+                        QuoteCard(state, viewModel, onStartQuote, fill = true, modifier = Modifier.width(440.dp).fillMaxHeight())
                     }
                 } else {
                     Column(
@@ -150,9 +156,8 @@ internal fun TyreIntakeScreen(
                     ) {
                         CustomerStep(state, viewModel)
                         VehicleStep(state, viewModel)
-                        WorkRequestStep(state, viewModel)
+                        WorkRequestStep(state, viewModel, onStartQuote, quoteInline = true)
                         state.error?.let { IntakeError(it) }
-                        IntakeSummary(state, viewModel, onStartQuote, Modifier.fillMaxWidth().height(660.dp))
                     }
                 }
             }
@@ -439,12 +444,14 @@ private fun NewCustomerFormBody(s: IntakeState, vm: IntakeViewModel) {
             Segment("Business", s.nIsCompany, modifier = Modifier.weight(1f)) { vm.setNIsCompany(true) }
         }
         TyreField("FULL NAME", s.nName, vm::setNName, if (s.nIsCompany) "Company name" else "Customer name")
+        TyreField("MOBILE", s.nPhone, vm::setNPhone, "5xxx xxxx", keyboard = KeyboardType.Phone)
+        // Email for everyone, not only a business: it prefills the quote and the invoice
+        // when they are sent by email. Enter on it saves an individual, as Mobile used to.
         TyreField(
-            "MOBILE", s.nPhone, vm::setNPhone, "5xxx xxxx", keyboard = KeyboardType.Phone,
+            "EMAIL", s.nEmail, vm::setNEmail, if (s.nIsCompany) "accounts@example.mu" else "Optional", keyboard = KeyboardType.Email,
             onSubmit = if (s.nIsCompany) null else ({ if (!s.busy) vm.saveNewCustomer() }),
         )
         if (s.nIsCompany) {
-            TyreField("EMAIL", s.nEmail, vm::setNEmail, "accounts@example.mu", keyboard = KeyboardType.Email)
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 TyreField("BRN", s.nBrn, vm::setNBrn, "BRN", Modifier.weight(1f))
                 TyreField("VAT", s.nVat, vm::setNVat, "VAT no.", Modifier.weight(1f))
@@ -472,20 +479,29 @@ private fun NewCustomerFormBody(s: IntakeState, vm: IntakeViewModel) {
 private fun NewVehicleFormBody(s: IntakeState, vm: IntakeViewModel) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         val saveVehicle = { if (!s.busy && s.nvPlate.isNotBlank()) vm.saveVehicle(singleSelection = true) }
-        // Only the plate and model need typing; make, colour and body type are one tap each.
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            TyreField("REGISTRATION", s.nvPlate, vm::setNvPlate, "2087 JL 25", Modifier.weight(1f), caps = true)
-            TyreField("MODEL / YEAR", s.nvModel, vm::setNvModel, "Yaris · 2020", Modifier.weight(1f))
-        }
+        // The customer may be filling this in themselves (owner, 2026-11-28): make comes
+        // before model, and both offer taps as they type, so "Toyota" lists Vitz, Yaris
+        // Cross, Corolla Cross… Anything typed is still kept as typed.
         var pickList by rememberSaveable { mutableStateOf<String?>(null) }
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            TyreField("MAKE", s.nvMake, vm::setNvMake, "Toyota", Modifier.weight(1f), onPick = { pickList = "Make" })
-            TyreField("COLOUR", s.nvColour, vm::setNvColour, "Silver", Modifier.weight(1f), onPick = { pickList = "Colour" })
-        }
+        TyreField("REGISTRATION", s.nvPlate, vm::setNvPlate, "2087 JL 25", caps = true)
+        TyreField(
+            "MAKE", s.nvMake, vm::setNvMake, "Toyota",
+            onPick = { pickList = "Make" },
+            suggestions = suggestMakes(s.nvMake),
+            onSuggestion = { vm.setNvMake(it) },
+        )
+        TyreField(
+            "MODEL / YEAR", s.nvModel, vm::setNvModel, if (modelsFor(s.nvMake).isNotEmpty()) "${modelsFor(s.nvMake).first()} · 2020" else "Yaris · 2020",
+            onPick = if (modelsFor(s.nvMake).isNotEmpty()) ({ pickList = "Model" }) else null,
+            suggestions = suggestModels(s.nvMake, s.nvModel),
+            onSuggestion = { vm.setNvModel(it) },
+        )
+        TyreField("COLOUR", s.nvColour, vm::setNvColour, "Silver", onPick = { pickList = "Colour" })
         TyreField("BODY TYPE", s.nvCategory, vm::setNvCategory, "Sedan, SUV…", onSubmit = saveVehicle, onPick = { pickList = "Body type" })
         pickList?.let { which ->
             val (options, current, set) = when (which) {
                 "Make" -> Triple(VEHICLE_MAKES, s.nvMake, vm::setNvMake)
+                "Model" -> Triple(modelsFor(s.nvMake), s.nvModel, vm::setNvModel)
                 "Colour" -> Triple(VEHICLE_COLORS, s.nvColour, vm::setNvColour)
                 else -> Triple(VEHICLE_CATEGORIES, s.nvCategory, vm::setNvCategory)
             }
@@ -607,49 +623,63 @@ private fun VehiclePhotoAction(s: IntakeState, vm: IntakeViewModel, modifier: Mo
 }
 
 @Composable
-private fun WorkRequestStep(s: IntakeState, vm: IntakeViewModel) {
+private fun WorkRequestStep(s: IntakeState, vm: IntakeViewModel, onStartQuote: () -> Unit, quoteInline: Boolean) {
+    // Redesigned 2026-11-28 (owner): the panel's job is the quote. What the car needs on the
+    // left, the quote building itself on the right, ending in the one move forward.
     TcPanel(Modifier.fillMaxWidth()) {
-        PanelHeader(3, "Work requested", "Tap one or more services", Icons.Outlined.Build) {
-            StatusPill("FAST INTAKE", Color(0xFFFFF6E8), Warning)
+        PanelHeader(3, "Work requested", if (quoteInline) "Tick what the car needs. The quote builds below." else "Tick what the car needs. The quote builds on the right.", Icons.Outlined.Build)
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            if (!quoteInline) {
+                WorkColumn(s, vm, Modifier.fillMaxWidth())
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
+                    WorkColumn(s, vm, Modifier.fillMaxWidth())
+                    QuoteCard(s, vm, onStartQuote, fill = false, modifier = Modifier.fillMaxWidth())
+                }
+            }
         }
-        // Four equal tiles across the panel — no sideways scroll hiding the fourth service.
-        Row(
-            Modifier.fillMaxWidth().height(IntrinsicSize.Min),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            ServiceTile(
-                TyreIntakeService.REPLACEMENT,
-                Icons.Outlined.TireRepair,
-                "Fit / change tyres",
-                s.tyreServices.contains(TyreIntakeService.REPLACEMENT),
-                Modifier.weight(1f).fillMaxHeight(),
-            ) { vm.toggleTyreService(TyreIntakeService.REPLACEMENT) }
-            ServiceTile(
-                TyreIntakeService.PUNCTURE,
-                Icons.Outlined.TripOrigin,
-                "Inspect & repair",
-                s.tyreServices.contains(TyreIntakeService.PUNCTURE),
-                Modifier.weight(1f).fillMaxHeight(),
-            ) { vm.toggleTyreService(TyreIntakeService.PUNCTURE) }
-            ServiceTile(
-                TyreIntakeService.BALANCING,
-                Icons.Outlined.Speed,
-                "Vibration check",
-                s.tyreServices.contains(TyreIntakeService.BALANCING),
-                Modifier.weight(1f).fillMaxHeight(),
-            ) { vm.toggleTyreService(TyreIntakeService.BALANCING) }
-            ServiceTile(
-                TyreIntakeService.ALIGNMENT,
-                Icons.Outlined.Build,
-                "Steering / wear",
-                s.tyreServices.contains(TyreIntakeService.ALIGNMENT),
-                Modifier.weight(1f).fillMaxHeight(),
-            ) { vm.toggleTyreService(TyreIntakeService.ALIGNMENT) }
+        if (s.itemPickerOpen) ItemPicker(s, vm)
+    }
+}
+
+private val MAIN_SERVICES = listOf(
+    Triple(TyreIntakeService.REPLACEMENT, Icons.Outlined.TireRepair, "Fit / change tyres"),
+    Triple(TyreIntakeService.PUNCTURE, Icons.Outlined.TripOrigin, "Inspect & repair"),
+    Triple(TyreIntakeService.BALANCING, Icons.Outlined.Speed, "Vibration check"),
+    Triple(TyreIntakeService.ALIGNMENT, Icons.Outlined.Build, "Steering / wear"),
+)
+
+@Composable
+private fun WorkColumn(s: IntakeState, vm: IntakeViewModel, modifier: Modifier = Modifier) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        // The two yes/no facts of the visit, top left (owner, 2026-11-28; the concern box went).
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ToggleChip("Urgent", Icons.Outlined.Schedule, s.priority == IntakePriority.URGENT, Warning) {
+                vm.setPriority(if (s.priority == IntakePriority.URGENT) IntakePriority.NORMAL else IntakePriority.URGENT)
+            }
+            ToggleChip("Keys received", Icons.Outlined.VpnKey, s.keysReceived, Accent) { vm.toggleKeysReceived() }
         }
 
+        // The four main services, two by two, each with the price it adds to the quote.
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            MAIN_SERVICES.chunked(2).forEach { pair ->
+                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    pair.forEach { (service, icon, caption) ->
+                        ServiceTile(
+                            service, icon, caption,
+                            selected = service in s.tyreServices,
+                            price = servicePriceLabel(s, service),
+                            modifier = Modifier.weight(1f).fillMaxHeight(),
+                        ) { vm.toggleTyreService(service) }
+                    }
+                }
+            }
+        }
+
+        // The tyres: size, which wheels, how many.
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Bottom) {
             var pickSize by rememberSaveable { mutableStateOf(false) }
-            TyreField("TYRE SIZE", s.tyreSize, vm::setTyreSize, "185/65 R14", Modifier.weight(1.35f), caps = true, onPick = { pickSize = true })
+            TyreField("TYRE SIZE", s.tyreSize, vm::setTyreSize, "185/65 R14", Modifier.weight(1f), caps = true, onPick = { pickSize = true })
             if (pickSize) {
                 PresetPicker(
                     title = "Tyre size",
@@ -659,69 +689,24 @@ private fun WorkRequestStep(s: IntakeState, vm: IntakeViewModel) {
                     onDismiss = { pickSize = false },
                 ) { vm.setTyreSize(it) }
             }
-            Column(Modifier.weight(1.2f), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                FieldLabel("WHEEL POSITION")
+            Column(Modifier.weight(1.1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                FieldLabel("WHEELS")
                 Row(Modifier.fillMaxWidth().height(52.dp).background(Inset, RoundedCornerShape(12.dp)).padding(3.dp)) {
                     WheelPosition.entries.forEach { position ->
                         WheelChoice(position, position == s.wheelPosition, Modifier.weight(1f)) { vm.setWheelPosition(position) }
                     }
                 }
             }
-            Column(Modifier.width(145.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                FieldLabel("QUANTITY")
+            Column(Modifier.width(140.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                FieldLabel("TYRES")
                 Row(
-                    Modifier.fillMaxWidth().height(52.dp).background(Inset, RoundedCornerShape(12.dp))
-                        .padding(horizontal = 7.dp),
+                    Modifier.fillMaxWidth().height(52.dp).background(Inset, RoundedCornerShape(12.dp)).padding(horizontal = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    IconButton(Icons.Outlined.Remove, "Reduce quantity", enabled = s.tyreQuantity > 1) { vm.changeTyreQuantity(-1) }
+                    IconButton(Icons.Outlined.Remove, "Fewer tyres", enabled = s.tyreQuantity > 1) { vm.changeTyreQuantity(-1) }
                     Text(s.tyreQuantity.toString(), fontFamily = Barlow, fontWeight = FontWeight.ExtraBold, fontSize = 20.sp, color = TextPrimary)
-                    IconButton(Icons.Outlined.Add, "Increase quantity", filled = true, enabled = s.tyreQuantity < 8) { vm.changeTyreQuantity(1) }
-                }
-            }
-            Column(Modifier.width(150.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                FieldLabel("PRIORITY")
-                Row(Modifier.fillMaxWidth().height(52.dp).background(Inset, RoundedCornerShape(12.dp)).padding(3.dp)) {
-                    IntakePriority.entries.forEach { priority ->
-                        WheelChoice(priority.label, priority == s.priority, Modifier.weight(1f)) { vm.setPriority(priority) }
-                    }
-                }
-            }
-        }
-
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                FieldLabel("CUSTOMER CONCERN")
-                Spacer(Modifier.width(10.dp))
-                Text("${s.concern.length}/320", fontFamily = Barlow, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, color = TextMuted)
-                Spacer(Modifier.weight(1f))
-                // Keys received sits on the concern's label row (it used to be a row of its own,
-                // with a hint line) so the form fits the tablet without scrolling.
-                Row(
-                    Modifier.clickable { vm.toggleKeysReceived() },
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    CheckBox(s.keysReceived)
-                    Icon(Icons.Outlined.VpnKey, null, tint = if (s.keysReceived) Accent else TextMuted, modifier = Modifier.size(16.dp))
-                    Text("Keys received", fontFamily = Barlow, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp, color = TextPrimary)
-                }
-            }
-            var pickConcern by rememberSaveable { mutableStateOf(false) }
-            MultilineEntry(s.concern, vm::setConcern, "What the customer says — or tap the list icon", onPick = { pickConcern = true })
-            if (pickConcern) {
-                PresetPicker(
-                    title = "Customer concern",
-                    options = CONCERN_PHRASES,
-                    multi = true,
-                    isSelected = { s.concern.contains(it, ignoreCase = true) },
-                    onDismiss = { pickConcern = false },
-                ) { phrase ->
-                    val parts = s.concern.split(",").map { it.trim() }.filter { it.isNotBlank() }
-                    vm.setConcern(
-                        (if (parts.any { it.equals(phrase, true) }) parts.filterNot { it.equals(phrase, true) } else parts + phrase).joinToString(", ")
-                    )
+                    IconButton(Icons.Outlined.Add, "More tyres", filled = true, enabled = s.tyreQuantity < 8) { vm.changeTyreQuantity(1) }
                 }
             }
         }
@@ -729,210 +714,71 @@ private fun WorkRequestStep(s: IntakeState, vm: IntakeViewModel) {
     }
 }
 
-@Composable
-private fun IntakeSummary(
-    s: IntakeState,
-    vm: IntakeViewModel,
-    onStartQuote: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Column(
-        modifier
-            .shadow(14.dp, RoundedCornerShape(22.dp), clip = false, ambientColor = Color(0x2A101A24), spotColor = Color(0x42101A24))
-            .clip(RoundedCornerShape(22.dp))
-            .background(TcDark),
-    ) {
-        Column(
-            Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(15.dp),
-        ) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 22.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text("Intake summary", fontFamily = Barlow, fontWeight = FontWeight.ExtraBold, fontSize = 22.sp, color = Color.White)
-                        Text("Live · ${if (s.canStartTyreIntake) "ready for quote" else "draft"}", fontFamily = Barlow, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, color = TcDarkMuted)
-                    }
-                    StatusPill("LIVE", TcDarkSoft, Color(0xFFD7E4FF), border = false)
-                }
-                VehicleSummaryCard(s)
-            }
-            Box(Modifier.height(1.dp).fillMaxWidth().background(TcDarkLine))
-            Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
-                CustomerSummary(s)
-                Box(Modifier.height(1.dp).fillMaxWidth().background(TcDarkLine))
-                RequestSummary(s)
-                Box(Modifier.height(1.dp).fillMaxWidth().background(TcDarkLine))
-                Readiness(s)
-            }
-        }
-        Column(
-            Modifier.fillMaxWidth().background(TcDarkInset).padding(horizontal = 24.dp, vertical = 22.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.Schedule, null, tint = TcDarkFaint, modifier = Modifier.size(14.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Next step", fontFamily = Barlow, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = TcDarkFaint)
-                Spacer(Modifier.weight(1f))
-                Text("Quotation", fontFamily = Barlow, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp, color = Color(0xFFDCE6F6))
-            }
-            Box(
-                Modifier.fillMaxWidth().height(58.dp).background(if (s.canStartTyreIntake) Accent else TcDarkSoft, RoundedCornerShape(14.dp))
-                    .clickable(enabled = s.canStartTyreIntake) { if (vm.startQuotation()) onStartQuote() },
-                contentAlignment = Alignment.Center,
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Start quotation", fontFamily = Barlow, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp, color = if (s.canStartTyreIntake) AccentInk else TcDarkMuted)
-                    Text("→", fontFamily = Barlow, fontWeight = FontWeight.ExtraBold, fontSize = 19.sp, color = if (s.canStartTyreIntake) AccentInk else TcDarkMuted)
-                }
-            }
-            Text(
-                if (s.canStartTyreIntake) "All required details are ready." else summaryMissing(s),
-                Modifier.align(Alignment.CenterHorizontally),
-                fontFamily = Barlow,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 12.sp,
-                color = TcDarkMuted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-    }
+/** "Rs 150.00 / tyre" under a main service, or null when the catalogue has no price for it. */
+private fun servicePriceLabel(s: IntakeState, service: TyreIntakeService): String? {
+    val p = serviceProductFor(service, s.products) ?: return null
+    val unit = formatMUR(intakeUnitCents(p, s.pricing))
+    return if (isPerWheel(p)) "$unit / ${if (service == TyreIntakeService.BALANCING) "wheel" else "tyre"}" else unit
 }
 
+/** A small on/off pill: Urgent, Keys received. */
 @Composable
-private fun VehicleSummaryCard(s: IntakeState) {
-    val vehicle = s.vehicle
+private fun ToggleChip(label: String, icon: ImageVector, on: Boolean, tint: Color, onClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth()        .background(TcDarkSoft, RoundedCornerShape(16.dp))
-        .border(1.dp, TcDarkLine, RoundedCornerShape(16.dp)).padding(17.dp),
+        Modifier.height(36.dp).clip(RoundedCornerShape(999.dp))
+            .background(if (on) tint.copy(alpha = .14f) else CardBg)
+            .border(1.dp, if (on) tint.copy(alpha = .55f) else Hairline, RoundedCornerShape(999.dp))
+            .clickable(onClick = onClick).padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(11.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Box(Modifier.size(40.dp).background(Accent, RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
-            Icon(Icons.Outlined.DirectionsCar, null, tint = Color.White, modifier = Modifier.size(21.dp))
-        }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(vehicle?.plate ?: "No vehicle selected", fontFamily = Mono, fontWeight = FontWeight.SemiBold, fontSize = if (vehicle == null) 14.sp else 18.sp, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(
-                vehicle?.let { listOfNotNull(it.make, it.model).joinToString(" ").ifBlank { "Vehicle" } } ?: "Choose a saved or new vehicle",
-                fontFamily = Barlow,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 12.sp,
-                color = TcDarkMuted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (s.odometer.isNotBlank()) Text("${s.odometer} km", fontFamily = Barlow, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, color = TcDarkFaint)
-        }
+        Icon(if (on) Icons.Filled.Check else icon, null, tint = if (on) tint else TextMuted, modifier = Modifier.size(15.dp))
+        Text(label, fontFamily = Barlow, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp, color = if (on) tint else TextSecondary, maxLines = 1)
     }
 }
 
 @Composable
-private fun CustomerSummary(s: IntakeState) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Avatar(s.customer?.name ?: "?", size = 36.dp, dark = true)
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(s.customer?.name ?: "Customer not selected", fontFamily = Barlow, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(s.customer?.phone ?: "Search an existing customer", fontFamily = Barlow, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, color = TcDarkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        Icon(Icons.Outlined.Phone, null, tint = TcDarkFaint, modifier = Modifier.size(14.dp))
-    }
-}
-
-@Composable
-private fun RequestSummary(s: IntakeState) {
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            DarkLabel("WORK REQUESTED")
-            Spacer(Modifier.weight(1f))
-            Text("${s.tyreServices.size} service${if (s.tyreServices.size == 1) "" else "s"}", fontFamily = Barlow, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, color = TcDarkFaint)
-        }
-        if (s.tyreServices.isEmpty()) {
-            Text("Tap a service in the work request panel.", fontFamily = Barlow, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = TcDarkMuted)
-        } else {
-            s.tyreServices.forEach { service ->
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                    Box(Modifier.size(28.dp).background(Color(0xFF337CFF).copy(alpha = 0.18f), RoundedCornerShape(9.dp)), contentAlignment = Alignment.Center) {
-                        Icon(Icons.Outlined.TireRepair, null, tint = Color(0xFF77A9FF), modifier = Modifier.size(15.dp))
-                    }
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(service.label, fontFamily = Barlow, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp, color = Color.White)
-                        val detail = buildList {
-                            if (service == TyreIntakeService.REPLACEMENT && s.tyreSize.isNotBlank()) add(s.tyreSize)
-                            add(s.wheelPosition.label)
-                            add("Qty ${s.tyreQuantity}")
-                        }.joinToString(" · ")
-                        Text(detail, fontFamily = Barlow, fontWeight = FontWeight.SemiBold, fontSize = 11.5.sp, color = TcDarkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-            }
-        }
-        s.concern.takeIf { it.isNotBlank() }?.let {
-            Row(
-                Modifier.fillMaxWidth().background(Color(0xFFF59E0B).copy(alpha = 0.10f), RoundedCornerShape(9.dp))
-                    .border(1.dp, Color(0xFFF59E0B).copy(alpha = 0.16f), RoundedCornerShape(9.dp))
-                    .padding(horizontal = 9.dp, vertical = 7.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("Note: $it", fontFamily = Barlow, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, lineHeight = 15.sp, color = Color(0xFFF9C873), maxLines = 2, overflow = TextOverflow.Ellipsis)
-            }
-        }
-    }
-}
-
-@Composable
-private fun Readiness(s: IntakeState) {
-    val vehicleReady = s.picked.isNotEmpty()
-    val detailReady = s.tyreServices.isNotEmpty() && (TyreIntakeService.REPLACEMENT !in s.tyreServices || s.tyreSize.trim().isNotBlank())
-    val checks = listOf(
-        "Customer verified" to (s.customer != null),
-        "Vehicle selected" to vehicleReady,
-        "Work requested" to detailReady,
-        "Ready to quote" to s.canStartTyreIntake,
-    )
-    Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            DarkLabel("READINESS")
-            Spacer(Modifier.weight(1f))
-            Text("${checks.count { it.second }} / ${checks.size}", fontFamily = Barlow, fontWeight = FontWeight.ExtraBold, fontSize = 12.5.sp, color = Color(0xFF75D8AB))
-        }
-        checks.forEach { (label, ready) -> DarkCheck(label, ready) }
-    }
-}
-
-@Composable
-private fun DarkCheck(label: String, ready: Boolean) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-        Box(Modifier.size(17.dp).background(if (ready) Color(0xFF1C6F55) else TcDarkSoft, RoundedCornerShape(6.dp)), contentAlignment = Alignment.Center) {
-            if (ready) Icon(Icons.Filled.Check, null, tint = Color(0xFF81E1B7), modifier = Modifier.size(10.dp))
-        }
-        Text(label, fontFamily = Barlow, fontWeight = FontWeight.SemiBold, fontSize = 12.5.sp, color = if (ready) Color(0xFFC9D4E6) else TcDarkFaint)
-    }
-}
-
-@Composable
-private fun ServiceTile(service: TyreIntakeService, icon: ImageVector, caption: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    // Icon beside the name, tick in the corner: as short as a tile can be (the intake must fit
-    // without scrolling) while the name still wraps on a word, never mid-word.
-    Box(
-        modifier.heightIn(min = 84.dp)
-            .shadow(if (selected) 5.dp else 2.dp, RoundedCornerShape(16.dp), clip = false, ambientColor = Color(0x16101A24), spotColor = Color(0x24101A24))
-            .background(if (selected) AccentSoft else CardBg, RoundedCornerShape(16.dp))
+private fun ServiceTile(
+    service: TyreIntakeService,
+    icon: ImageVector,
+    caption: String,
+    selected: Boolean,
+    price: String?,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    // Name across the top with the tick beside it; what it is and the price it adds below,
+    // so a long name never has to share its line with the price.
+    Row(
+        modifier.heightIn(min = 68.dp).clip(RoundedCornerShape(16.dp))
+            .background(if (selected) AccentSoft else mu.carfection.pos.ui.theme.Tile)
             .border(if (selected) 1.5.dp else 1.dp, if (selected) Accent else Hairline, RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)
-            .padding(12.dp),
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Row(Modifier.fillMaxWidth().align(Alignment.CenterStart).padding(end = 18.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Box(Modifier.size(38.dp).background(if (selected) Accent else InsetAlt, RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
-                Icon(icon, null, tint = if (selected) AccentInk else TextSecondary, modifier = Modifier.size(19.dp))
+        Box(
+            Modifier.size(42.dp).background(if (selected) Accent else CardBg, RoundedCornerShape(12.dp))
+                .border(if (selected) 0.dp else 1.dp, if (selected) Color.Transparent else Hairline, RoundedCornerShape(12.dp)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, null, tint = if (selected) AccentInk else Accent, modifier = Modifier.size(21.dp))
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(service.label, fontFamily = Barlow, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp, color = TextPrimary, maxLines = 2, lineHeight = 19.sp, modifier = Modifier.weight(1f))
+                CheckBox(selected, size = 22.dp)
             }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(service.label, fontFamily = Barlow, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp, color = TextPrimary, maxLines = 2, lineHeight = 17.sp)
-                Text(caption, fontFamily = Barlow, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, color = TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(caption, fontFamily = Barlow, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                Text(
+                    price ?: "Price on quote",
+                    fontFamily = Barlow, fontWeight = FontWeight.Bold, fontSize = 13.sp,
+                    color = if (price != null) (if (selected) Accent else TextSecondary) else TextMuted, maxLines = 1,
+                )
             }
         }
-        Box(Modifier.align(Alignment.TopEnd)) { CheckBox(selected, size = 17.dp) }
     }
 }
 
@@ -978,6 +824,8 @@ private fun TyreField(
     caps: Boolean = false,
     onSubmit: (() -> Unit)? = null,
     onPick: (() -> Unit)? = null,
+    suggestions: List<String> = emptyList(),
+    onSuggestion: (String) -> Unit = {},
 ) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(5.dp)) {
         FieldLabel(label)
@@ -997,6 +845,27 @@ private fun TyreField(
             onSubmit = onSubmit,
             trailing = onPick?.let { { PickIcon(it) } },
         )
+        // Tap-to-fill suggestions under the box (make → models), one scrollable row.
+        if (suggestions.isNotEmpty()) {
+            // A tap fills the box and moves on to the next one (make → model → colour), so the
+            // cursor is never left mid-word and the customer is walked through the form.
+            val focus = androidx.compose.ui.platform.LocalFocusManager.current
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 3.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                suggestions.forEach { option ->
+                    Box(
+                        Modifier.height(40.dp).clip(RoundedCornerShape(999.dp)).background(AccentSoft)
+                            .border(1.dp, AccentLine, RoundedCornerShape(999.dp))
+                            .clickable { onSuggestion(option); focus.moveFocus(androidx.compose.ui.focus.FocusDirection.Next) }.padding(horizontal = 15.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(option, fontFamily = Barlow, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = Accent, maxLines = 1, softWrap = false)
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -1067,34 +936,6 @@ private val COMMON_TYRE_SIZES = listOf(
     "175/65 R14", "185/65 R14", "185/65 R15", "195/65 R15", "205/55 R16", "215/60 R16",
     "205/65 R16", "215/55 R17", "225/45 R17", "225/65 R17", "265/65 R17", "245/70 R16",
 )
-
-/** Tap-to-add phrases for the customer's concern. */
-private val CONCERN_PHRASES = listOf(
-    "Vibration at speed", "Pulls left", "Pulls right", "Noise", "Uneven wear", "Flat tyre",
-    "Slow puncture", "Steering off-centre", "Customer brings own tyres",
-)
-
-@Composable
-private fun MultilineEntry(value: String, onValueChange: (String) -> Unit, placeholder: String, onPick: (() -> Unit)? = null) {
-    Box {
-    BasicTextField(
-        value = value,
-        onValueChange = onValueChange,
-        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).background(CardBg, RoundedCornerShape(12.dp))
-            .border(1.dp, Hairline, RoundedCornerShape(12.dp))
-            .padding(start = 14.dp, top = 12.dp, bottom = 12.dp, end = if (onPick != null) 60.dp else 14.dp),
-        textStyle = TextStyle(fontFamily = Barlow, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, lineHeight = 22.sp, color = TextPrimary),
-        cursorBrush = SolidColor(Accent),
-        maxLines = 3,
-    ) { inner ->
-        Box {
-            if (value.isEmpty()) Text(placeholder, fontFamily = Barlow, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, lineHeight = 22.sp, color = TextMuted)
-            inner()
-        }
-    }
-    if (onPick != null) Box(Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = 8.dp)) { PickIcon(onPick) }
-    }
-}
 
 @Composable
 private fun Segment(label: String, selected: Boolean, icon: ImageVector? = null, modifier: Modifier = Modifier, onClick: () -> Unit) {
@@ -1282,4 +1123,267 @@ private fun summaryMissing(s: IntakeState): String = when {
     s.tyreServices.isEmpty() -> "Select at least one requested service."
     TyreIntakeService.REPLACEMENT in s.tyreServices && s.tyreSize.isBlank() -> "Enter the tyre size."
     else -> "Complete the intake details."
+}
+
+// ─── The visit's quote, priced at intake (owner, 2026-11-28) ──────────────────────────────
+
+/**
+ * The quote as it builds: "Add tyres or services" at the top, the lines, the total, and
+ * "Start quotation" at the bottom, where the work ends. The quote opens already carrying
+ * these lines; staff can still change any of them there.
+ */
+@Composable
+private fun QuoteCard(s: IntakeState, vm: IntakeViewModel, onStartQuote: () -> Unit, fill: Boolean, modifier: Modifier = Modifier) {
+    val rows = s.rows
+    // Each priced row as its own line, by the same rules the quote uses.
+    val priced = remember(rows, s.pricing, s.products) {
+        val lines = intakeQuoteLines(rows.mapNotNull { r -> r.product?.let { IntakeItem(it.id, r.qty) } }, s.products, s.pricing)
+        val t = intakeTotals(lines, s.products, s.pricing.companies)
+        t.lineExclCents.indices.map { t.lineExclCents[it] + t.lineVatCents[it] } to t.totalCents
+    }
+    val needsTyre = TyreIntakeService.REPLACEMENT in s.tyreServices && rows.none { it.product != null && it.product.kind != "service" }
+    Column(
+        modifier.shadow(4.dp, RoundedCornerShape(20.dp), clip = false, ambientColor = Color(0x12101A24), spotColor = Color(0x1E101A24))
+            .clip(RoundedCornerShape(20.dp)).background(CardBg).border(1.dp, Hairline, RoundedCornerShape(20.dp)).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("QUOTE", fontFamily = Barlow, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp, letterSpacing = 1.2.sp, color = TextPrimary)
+                Text(
+                    if (rows.isEmpty()) "Nothing added yet" else "${rows.size} item${if (rows.size == 1) "" else "s"}",
+                    fontFamily = Barlow, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = TextMuted,
+                )
+            }
+            Row(
+                Modifier.height(44.dp).clip(RoundedCornerShape(12.dp)).background(CardBg)
+                    .border(1.dp, AccentLine, RoundedCornerShape(12.dp))
+                    .clickable { vm.openItemPicker(tyres = TyreIntakeService.REPLACEMENT in s.tyreServices || s.tyreServices.isEmpty()) }
+                    .padding(horizontal = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+            ) {
+                Icon(Icons.Outlined.Add, null, tint = Accent, modifier = Modifier.size(18.dp))
+                Text("Add tyres or services", fontFamily = Barlow, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp, color = Accent, maxLines = 1, softWrap = false)
+            }
+        }
+
+        Box(Modifier.fillMaxWidth().then(if (fill) Modifier.weight(1f) else Modifier)) {
+        Column(
+            Modifier.fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp)).background(mu.carfection.pos.ui.theme.Tile)
+                .border(1.dp, Hairline, RoundedCornerShape(14.dp))
+                .then(if (fill) Modifier.verticalScroll(rememberScrollState()) else Modifier),
+        ) {
+            if (rows.isEmpty() && !needsTyre) {
+                Column(
+                    Modifier.fillMaxWidth().padding(vertical = 22.dp, horizontal = 16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(Icons.AutoMirrored.Outlined.Assignment, null, tint = TextMuted, modifier = Modifier.size(26.dp))
+                    Text(
+                        "Tick a service or add tyres, and the quote fills in here.",
+                        fontFamily = Barlow, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = TextMuted, textAlign = TextAlign.Center,
+                    )
+                }
+            }
+            if (needsTyre) {
+                // Tyre replacement with no tyre chosen yet: the one gap left in the quote.
+                Row(
+                    Modifier.fillMaxWidth().background(Color(0xFFFFF6E8)).clickable { vm.openItemPicker(tyres = true) }
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(Icons.Outlined.TireRepair, null, tint = Warning, modifier = Modifier.size(20.dp))
+                    Text("Which tyres? Choose them for the quote.", fontFamily = Barlow, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = TextPrimary, modifier = Modifier.weight(1f))
+                    Text("Choose", fontFamily = Barlow, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp, color = Warning)
+                }
+            }
+            var pricedIndex = 0
+            rows.forEachIndexed { i, r ->
+                val amount = if (r.product != null) priced.first.getOrNull(pricedIndex++) else null
+                if (i > 0 || needsTyre) Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp).height(1.dp).background(Hairline))
+                QuoteRow(r, amount, vm)
+            }
+        }
+        }
+
+        Box(Modifier.fillMaxWidth().height(1.dp).background(Hairline))
+
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+            Text("TOTAL", fontFamily = Barlow, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp, letterSpacing = 1.sp, color = TextSecondary, modifier = Modifier.weight(1f).padding(bottom = 6.dp))
+            Text(formatMUR(priced.second), fontFamily = Barlow, fontWeight = FontWeight.ExtraBold, fontSize = 28.sp, color = TextPrimary)
+        }
+
+        val ready = s.canStartTyreIntake
+        Box(
+            Modifier.fillMaxWidth().height(56.dp).clip(RoundedCornerShape(14.dp)).background(if (ready) Accent else CardBg)
+                .border(if (ready) 0.dp else 1.dp, if (ready) Color.Transparent else Hairline, RoundedCornerShape(14.dp))
+                .clickable(enabled = ready) { if (vm.startQuotation()) onStartQuote() },
+            contentAlignment = Alignment.Center,
+        ) {
+            if (ready) {
+                Text("Start quotation  →", fontFamily = Barlow, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp, color = AccentInk)
+            } else {
+                // Not ready: the button says what is still missing instead of just greying out.
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    Icon(Icons.Outlined.Schedule, null, tint = TextMuted, modifier = Modifier.size(16.dp))
+                    Text(summaryMissing(s), fontFamily = Barlow, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuoteRow(r: IntakeRow, amount: Long?, vm: IntakeViewModel) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 54.dp).padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Text(r.name, fontFamily = Barlow, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = TextPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 18.sp)
+            when {
+                r.product == null -> Text("No catalogue price: set it on the quote", fontFamily = Barlow, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, color = Warning, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                r.product.attrLabel.isNotBlank() -> Text(r.product.attrLabel, fontFamily = Mono, fontSize = 11.5.sp, color = TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                r.service != null -> Text("From the ticked service", fontFamily = Barlow, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, color = TextMuted, maxLines = 1)
+            }
+        }
+        // Every line's quantity is set here — a ticked service too (balancing two wheels, not
+        // four). Minus at one takes the line off (and unticks its service).
+        fun setQty(q: Int) {
+            if (r.service != null) vm.setServiceQty(r.service, q) else r.product?.let { vm.setExtraQty(it.id, q) }
+        }
+        Row(
+            Modifier.height(36.dp).background(Inset, RoundedCornerShape(10.dp)).padding(horizontal = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            MiniStep(Icons.Outlined.Remove, "One fewer ${r.name}") { setQty(r.qty - 1) }
+            Text(r.qty.toString(), fontFamily = Barlow, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, color = TextPrimary, textAlign = TextAlign.Center, modifier = Modifier.widthIn(min = 22.dp))
+            MiniStep(Icons.Outlined.Add, "One more ${r.name}") { setQty(r.qty + 1) }
+        }
+        Text(
+            amount?.let { formatMUR(it) } ?: "—",
+            fontFamily = Barlow, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, color = TextPrimary,
+            textAlign = TextAlign.End, maxLines = 1, modifier = Modifier.widthIn(min = 92.dp),
+        )
+    }
+}
+
+@Composable
+private fun MiniStep(icon: ImageVector, description: String, onClick: () -> Unit) {
+    Box(Modifier.size(34.dp).clip(RoundedCornerShape(8.dp)).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
+        Icon(icon, description, tint = TextSecondary, modifier = Modifier.size(15.dp))
+    }
+}
+
+/**
+ * The catalogue, to add to the visit's quote: tyres (narrowed to the size typed at intake,
+ * when there is one) or services. A tap adds it; tapping again adds one more.
+ */
+@Composable
+private fun ItemPicker(s: IntakeState, vm: IntakeViewModel) {
+    var tyres by rememberSaveable { mutableStateOf(s.pickerTyres) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var bySize by rememberSaveable { mutableStateOf(true) }
+    val sizeQuery = remember(s.tyreSize) { TyreSizes.parseSizeQuery(s.tyreSize) }
+    val shown = remember(s.products, tyres, query, bySize, sizeQuery) {
+        s.products.filter { p ->
+            val isService = p.kind == "service"
+            (if (tyres) !isService else isService) &&
+                (!tyres || !bySize || sizeQuery == null || TyreSizes.sizeMatches(p.tyreSize, sizeQuery)) &&
+                (query.isBlank() || p.matchesSearch(query))
+        }.sortedWith(compareBy({ it.tyreSize == null }, { it.name }))
+    }
+    Dialog(onDismissRequest = vm::closeItemPicker, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(
+            Modifier.fillMaxSize().background(Color(0x9E0C1424)).clickable { vm.closeItemPicker() }.padding(24.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(
+                // Swallows taps inside the card (a disabled clickable lets them through to the
+                // backdrop, which closes the picker on any tap between rows).
+                Modifier.widthIn(max = 720.dp).fillMaxWidth().fillMaxHeight(.88f).clip(RoundedCornerShape(20.dp)).background(CardBg)
+                    .clickable(interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null) {}
+                    .padding(22.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Add to the quote", fontFamily = Barlow, fontWeight = FontWeight.ExtraBold, fontSize = 22.sp, color = TextPrimary, modifier = Modifier.weight(1f))
+                    IconButton(Icons.Filled.Close, "Close") { vm.closeItemPicker() }
+                }
+                Row(
+                    Modifier.fillMaxWidth().height(52.dp).background(InsetAlt, RoundedCornerShape(14.dp)).padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Segment("Tyres", tyres, icon = Icons.Outlined.TireRepair, modifier = Modifier.weight(1f)) { tyres = true }
+                    Segment("Services", !tyres, icon = Icons.Outlined.Build, modifier = Modifier.weight(1f)) { tyres = false }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    FilledInput(
+                        value = query, onValueChange = { query = it },
+                        placeholder = if (tyres) "Search brand, name or size…" else "Search services…",
+                        modifier = Modifier.weight(1f), height = 52.dp, radius = 12.dp, bg = Inset, leadingSearch = true,
+                    )
+                    if (tyres && sizeQuery != null) {
+                        // The size typed at intake narrows the tyres; one tap shows every size.
+                        Box(
+                            Modifier.height(52.dp).clip(RoundedCornerShape(12.dp)).background(if (bySize) Accent else Inset)
+                                .clickable { bySize = !bySize }.padding(horizontal = 16.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                if (bySize) "Size ${s.tyreSize.trim()} ✓" else "All sizes",
+                                fontFamily = Barlow, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp,
+                                color = if (bySize) Color.White else TextSecondary, maxLines = 1,
+                            )
+                        }
+                    }
+                }
+                Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
+                    if (shown.isEmpty()) Text(
+                        if (tyres) "No tyre in the catalogue matches." else "No service in the catalogue matches.",
+                        fontFamily = Barlow, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = TextMuted,
+                        modifier = Modifier.padding(vertical = 12.dp),
+                    )
+                    shown.forEach { p ->
+                        val added = s.extras.firstOrNull { it.productId == p.id }?.qty ?: 0
+                        val unit = remember(p, s.pricing) {
+                            val l = intakeQuoteLines(listOf(IntakeItem(p.id, 1)), listOf(p), s.pricing)
+                            intakeTotals(l, listOf(p), s.pricing.companies).totalCents
+                        }
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(min = 60.dp).clickable { vm.addExtra(p) }.padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(p.name, fontFamily = Barlow, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                if (p.attrLabel.isNotBlank()) Text(p.attrLabel, fontFamily = Mono, fontSize = 12.sp, color = TextMuted, maxLines = 1)
+                            }
+                            Text(formatMUR(unit), fontFamily = Barlow, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp, color = TextPrimary)
+                            Spacer(Modifier.width(14.dp))
+                            Box(
+                                Modifier.height(40.dp).widthIn(min = 96.dp).clip(RoundedCornerShape(10.dp))
+                                    .background(if (added > 0) Accent else AccentSoft).padding(horizontal = 12.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    if (added > 0) "Added ×$added" else "Add",
+                                    fontFamily = Barlow, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp,
+                                    color = if (added > 0) Color.White else Accent,
+                                )
+                            }
+                        }
+                        Box(Modifier.fillMaxWidth().height(1.dp).background(Hairline))
+                    }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    PrimaryAction("Done", Modifier.width(160.dp), h = 52.dp) { vm.closeItemPicker() }
+                }
+            }
+        }
+    }
 }

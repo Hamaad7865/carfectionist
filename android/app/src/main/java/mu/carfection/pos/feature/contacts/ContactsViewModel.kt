@@ -90,6 +90,8 @@ data class ContactsState(
     val addingCustomer: Boolean = false,
     val newName: String = "",
     val newPhone: String = "",
+    /** Prefills Send by email on this customer's quotes and invoices. */
+    val newEmail: String = "",
     /** Individual vs business — a business carries BRN + VAT onto its invoices. */
     val newIsCompany: Boolean = false,
     val newBrn: String = "",
@@ -267,13 +269,14 @@ class ContactsViewModel @Inject constructor(
     }
 
     fun addCustomer() = _s.update {
-        it.copy(addingCustomer = true, newName = it.query.trim(), newPhone = "", newIsCompany = false, newBrn = "", newVat = "", newAddress = "", error = null)
+        it.copy(addingCustomer = true, newName = it.query.trim(), newPhone = "", newEmail = "", newIsCompany = false, newBrn = "", newVat = "", newAddress = "", error = null)
     }
     fun cancelAddCustomer() = _s.update {
-        it.copy(addingCustomer = false, newName = "", newPhone = "", newIsCompany = false, newBrn = "", newVat = "", newAddress = "", error = null)
+        it.copy(addingCustomer = false, newName = "", newPhone = "", newEmail = "", newIsCompany = false, newBrn = "", newVat = "", newAddress = "", error = null)
     }
     fun setNewName(v: String) = _s.update { it.copy(newName = v) }
     fun setNewPhone(v: String) = _s.update { it.copy(newPhone = v) }
+    fun setNewEmail(v: String) = _s.update { it.copy(newEmail = v) }
     fun setNewIsCompany(v: Boolean) = _s.update { it.copy(newIsCompany = v) }
     fun setNewBrn(v: String) = _s.update { it.copy(newBrn = v) }
     fun setNewVat(v: String) = _s.update { it.copy(newVat = v) }
@@ -291,6 +294,7 @@ class ContactsViewModel @Inject constructor(
                 api.insertCustomer(
                     mu.carfection.pos.core.network.NewCustomerDto(
                         tenantId = tenant, name = name, phone = st.newPhone.trim().ifBlank { null },
+                        email = st.newEmail.trim().ifBlank { null },
                         isCompany = st.newIsCompany,
                         address = st.newAddress.trim().ifBlank { null },
                         brn = st.newBrn.trim().ifBlank { null },
@@ -300,11 +304,12 @@ class ContactsViewModel @Inject constructor(
             }.onSuccess { c ->
                 // Into the local cache too, so intake and the quote picker find them at once
                 // rather than inviting a duplicate.
-                runCatching { catalog.cacheCustomer(mu.carfection.pos.core.database.CustomerEntity(c.id, c.name, c.phone)) }
+                val email = c.email ?: st.newEmail.trim().ifBlank { null }
+                runCatching { catalog.cacheCustomer(mu.carfection.pos.core.database.CustomerEntity(c.id, c.name, c.phone, email)) }
                 _s.update {
                     it.copy(
                         busy = false, addingCustomer = false,
-                        newName = "", newPhone = "", newIsCompany = false, newBrn = "", newVat = "", newAddress = "",
+                        newName = "", newPhone = "", newEmail = "", newIsCompany = false, newBrn = "", newVat = "", newAddress = "",
                         toast = "Customer added",
                     )
                 }
@@ -314,7 +319,7 @@ class ContactsViewModel @Inject constructor(
                 _s.update {
                     it.copy(
                         open = mu.carfection.pos.core.network.ContactDto(
-                            id = c.id, name = c.name, phone = c.phone, email = null,
+                            id = c.id, name = c.name, phone = c.phone, email = email,
                             isCompany = st.newIsCompany,
                             address = st.newAddress.trim().ifBlank { null },
                             brn = st.newBrn.trim().ifBlank { null },
