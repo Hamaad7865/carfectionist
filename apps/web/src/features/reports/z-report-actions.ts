@@ -47,6 +47,7 @@ export async function sendZReportEmailAction(zId: string, to: string): Promise<R
     closedAt: props.closedAt ? muDateTime(props.closedAt) : "",
     pdfBase64: Buffer.from(pdf).toString("base64"),
     studioName: props.from.tradingName,
+    tenantId: ctx.tenantId,
   });
   if (!r.ok) return r;
 

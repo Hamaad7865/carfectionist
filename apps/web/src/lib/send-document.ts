@@ -252,6 +252,7 @@ async function deliverOne(i: SendDocumentInput, loaded: any = null): Promise<{ o
       pdfBase64: Buffer.from(pdf).toString("base64"),
       downloadLink: link,
       studioName: props.from.tradingName,
+      tenantId: d.tenant_id,
     });
     if (!r.ok) return r;
   } else {

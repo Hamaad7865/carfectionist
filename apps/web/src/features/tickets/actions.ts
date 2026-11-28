@@ -35,6 +35,7 @@ export async function sendReceiptEmailAction(input: z.infer<typeof schema>): Pro
     totalCents: r.totalCents,
     link,
     studioName: r.studioName,
+    tenantId: ctx.tenantId,
   });
   if (!sent.ok) return sent;
 

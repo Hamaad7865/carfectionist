@@ -1,12 +1,14 @@
 import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { formatMUR } from "@/lib/money";
+import { senderFor } from "@/lib/email-sender";
 
 // Outbound email via the Cloudflare Email Sending BINDING (no API key; the
 // wrangler.jsonc `send_email` binding + a one-time domain enable in the
 // dashboard). Transactional only — receipts, not marketing.
 
-const FROM = { email: "receipts@app-carfectionist.com", name: "Carfectionist" };
-const FROM_DOCS = { email: "documents@app-carfectionist.com", name: "Carfectionist" };
+// A customer's mail goes out under the shop's name, from an address chosen by the shop
+// (email-sender.ts): Carfectionist's own shops send from app-carfectionist.com, every other
+// shop from app.hazsoftware.com.
 // Account/security mail goes out under its own address, so a password reset
 // never looks like it arrived from the receipts robot.
 const FROM_ACCOUNTS = { email: "accounts@app-carfectionist.com", name: "Carfectionist" };
@@ -90,6 +92,8 @@ export interface ReceiptEmailInput {
   totalCents: number;
   link: string; // public /t/[token] URL
   studioName: string;
+  /** Whose mail this is: picks the From address (email-sender.ts). */
+  tenantId: string;
 }
 
 /** Branded "your sale ticket" email (the owner's Cashmag reference: thank-you,
@@ -126,7 +130,7 @@ export async function sendReceiptEmail(i: ReceiptEmailInput): Promise<SendResult
   </div>
 </body></html>`;
 
-  return bindingSend({ to: i.to, from: { ...FROM, name: i.studioName }, subject, html, text });
+  return bindingSend({ to: i.to, from: senderFor(i.tenantId, "receipts", i.studioName), subject, html, text });
 }
 
 export interface DocumentEmailInput {
@@ -140,6 +144,8 @@ export interface DocumentEmailInput {
   pdfBase64: string;
   downloadLink: string; // public tokenized PDF URL (backup to the attachment)
   studioName: string;
+  /** Whose mail this is: picks the From address (email-sender.ts). */
+  tenantId: string;
 }
 
 /** Branded "here is your quotation/invoice" email with the PDF attached. */
@@ -184,7 +190,7 @@ export async function sendDocumentEmail(i: DocumentEmailInput): Promise<SendResu
 
   return bindingSend({
     to: i.to,
-    from: { ...FROM_DOCS, name: i.studioName },
+    from: senderFor(i.tenantId, "documents", i.studioName),
     subject,
     html,
     text,
@@ -199,6 +205,8 @@ export interface StatementEmailInput {
   refDate: string; // display, e.g. "11 July 2026"
   pdfBase64: string;
   studioName: string;
+  /** Whose mail this is: picks the From address (email-sender.ts). */
+  tenantId: string;
 }
 
 /** "Your statement of account" email with the statement PDF attached. */
@@ -228,7 +236,7 @@ export async function sendStatementEmail(i: StatementEmailInput): Promise<SendRe
 
   return bindingSend({
     to: i.to,
-    from: { ...FROM_DOCS, name: i.studioName },
+    from: senderFor(i.tenantId, "documents", i.studioName),
     subject,
     html,
     text,
@@ -245,6 +253,8 @@ export interface ZReportEmailInput {
   closedAt: string; // display
   pdfBase64: string;
   studioName: string;
+  /** Whose mail this is: picks the From address (email-sender.ts). */
+  tenantId: string;
 }
 
 /** "Till close" email with the Z-report PDF attached — an internal record for the owner. */
@@ -275,7 +285,7 @@ export async function sendZReportEmail(i: ZReportEmailInput): Promise<SendResult
 
   return bindingSend({
     to: i.to,
-    from: { ...FROM_DOCS, name: i.studioName },
+    from: senderFor(i.tenantId, "documents", i.studioName),
     subject,
     html,
     text,

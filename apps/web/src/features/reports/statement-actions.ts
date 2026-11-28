@@ -45,6 +45,7 @@ export async function sendStatementEmailAction(customerId: string, to: string): 
     refDate: props.refDate,
     pdfBase64: Buffer.from(pdf).toString("base64"),
     studioName: props.from.tradingName,
+    tenantId: ctx.tenantId,
   });
   if (!r.ok) return r;
 

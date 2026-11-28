@@ -71,6 +71,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     closedAt: props.closedAt ? muDateTime(props.closedAt) : "",
     pdfBase64: Buffer.from(pdf).toString("base64"),
     studioName: props.from.tradingName,
+    tenantId: appUser.tenant_id,
   });
   if (!r.ok) return json(r, 422);
 
