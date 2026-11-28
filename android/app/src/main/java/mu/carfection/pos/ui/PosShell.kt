@@ -196,7 +196,9 @@ private fun Header(
             pendingSync > 0 -> "Syncing $pendingSync"
             else -> "Online"
         }
-        Pill {
+        // Tapping the pill does what the sync button does — the first thing staff reach for
+        // when it says Offline is the word "Offline" itself.
+        Pill(onClick = onSyncNow) {
             Box(Modifier.size(9.dp).background(dotColor, CircleShape))
             Text(syncLabel, fontFamily = Barlow, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp, color = TextPrimary)
         }
@@ -218,9 +220,10 @@ private fun Header(
 }
 
 @Composable
-private fun Pill(content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) {
+private fun Pill(onClick: () -> Unit, content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) {
     Row(
-        Modifier.height(42.dp).background(Tile, RoundedCornerShape(21.dp)).border(1.dp, Hairline, RoundedCornerShape(21.dp)).padding(horizontal = 15.dp),
+        Modifier.height(42.dp).clip(RoundedCornerShape(21.dp)).background(Tile, RoundedCornerShape(21.dp)).border(1.dp, Hairline, RoundedCornerShape(21.dp))
+            .clickable(onClickLabel = "Check connection and sync", onClick = onClick).padding(horizontal = 15.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp), content = content,
     )
 }

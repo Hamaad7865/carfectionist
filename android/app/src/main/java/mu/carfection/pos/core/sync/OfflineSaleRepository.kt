@@ -34,6 +34,9 @@ import javax.inject.Singleton
 /** Whether writes can actually reach the server right now. */
 interface OnlineSignal {
     val online: StateFlow<Boolean>
+
+    /** Re-read the network now instead of waiting for the system to report a change. */
+    fun recheck() {}
 }
 
 /**

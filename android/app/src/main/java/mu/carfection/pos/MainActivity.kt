@@ -17,6 +17,7 @@ import mu.carfection.pos.core.data.SessionRepository
 import mu.carfection.pos.core.hardware.CaptureBus
 import mu.carfection.pos.core.notify.EXTRA_JOB_ID
 import mu.carfection.pos.core.notify.JobWatcher
+import mu.carfection.pos.core.sync.OnlineSignal
 import mu.carfection.pos.ui.LocalPhotoCapture
 import mu.carfection.pos.ui.PosApp
 import mu.carfection.pos.ui.theme.CarfectionistPosTheme
@@ -36,6 +37,9 @@ class MainActivity : ComponentActivity() {
 
     // Re-checks an offline admission each time the screen comes back (see onStart).
     @Inject lateinit var session: SessionRepository
+
+    // Re-reads the network each time the screen comes back (see onStart).
+    @Inject lateinit var connectivity: OnlineSignal
 
     // Registered on the Activity so the result survives a Compose teardown while the external
     // camera is foregrounded (which happens on a memory-tight tablet). Must be created before
@@ -80,9 +84,12 @@ class MainActivity : ComponentActivity() {
     /**
      * The screen came back on. A tablet let in by the offline PIN that has since lost its
      * sign-in would otherwise go on reading empty lists — send it to the PIN pad now.
+     * The network is re-read first: a tablet that slept may have missed the "back online"
+     * signal, and the sign-in check below decides by whether we are online.
      */
     override fun onStart() {
         super.onStart()
+        connectivity.recheck()
         session.onAppForeground()
     }
 

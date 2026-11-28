@@ -4,25 +4,35 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
-import android.net.NetworkRequest
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * App-wide network reachability. Emits `true` only when the active network is both
- * connected and validated (real internet, not a captive portal), so the sync pill and
- * the outbox reflect whether writes can actually reach Supabase.
+ * App-wide network reachability. Emits `true` only when the network the app is on is both
+ * connected and validated (real internet, not a captive portal), so the sync pill and the
+ * outbox reflect whether writes can actually reach Supabase. That is not cosmetic — it decides
+ * whether the counter rings a real invoice or hands the customer a provisional slip.
  *
- * Every callback answers from [snapshot], i.e. from the ACTIVE network. registerNetworkCallback
- * reports on every network matching the request, not just the one the app will use, and the
- * answer for a network we are not on is not an answer about us: a guest SSID appearing
- * unvalidated, or cellular flapping beside a perfectly good Wi-Fi, would otherwise flip this
- * to false. That is not cosmetic — it decides whether the counter rings a real invoice or
- * hands the customer a provisional slip.
+ * Three ways in, because the first one alone left the tablet stuck on "Offline" after it slept:
+ *  1. A DEFAULT-network callback. It only ever reports on the network the app is using, so a
+ *     guest SSID appearing unvalidated, or cellular flapping beside good Wi-Fi, never flips us.
+ *     Each answer comes from the capabilities the callback hands us — the old version re-read
+ *     the active network inside the callback, which Android documents as racy (the reading can
+ *     be stale), and a stale "not validated" with no later callback stuck the pill on Offline.
+ *  2. [recheck] — a direct read, called when the screen comes back on and from the sync button.
+ *     A sleeping Samsung freezes the app, and a callback that arrives while it is frozen can be
+ *     lost; waking up is exactly when that matters.
+ *  3. While offline, a local re-read every [OFFLINE_RECHECK_MS]. It asks the phone's own
+ *     network service, not the server, so it costs nothing and sends nothing.
  */
 @Singleton
 class ConnectivityObserver @Inject constructor(@ApplicationContext ctx: Context) : OnlineSignal {
@@ -30,24 +40,49 @@ class ConnectivityObserver @Inject constructor(@ApplicationContext ctx: Context)
     private val _online = MutableStateFlow(snapshot())
     override val online: StateFlow<Boolean> = _online.asStateFlow()
 
-    private fun snapshot(): Boolean {
-        val caps = cm.getNetworkCapabilities(cm.activeNetwork ?: return false) ?: return false
-        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+    /** Doze / background data limits can block us on a perfectly good network. */
+    @Volatile private var blocked = false
+    @Volatile private var lastCaps: NetworkCapabilities? = null
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    /** A direct read. `activeNetwork` is null when there is none or when the app is blocked. */
+    private fun snapshot(): Boolean = usable(cm.activeNetwork?.let { cm.getNetworkCapabilities(it) })
+
+    private fun usable(caps: NetworkCapabilities?): Boolean =
+        caps != null &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
             caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+
+    override fun recheck() {
+        _online.value = snapshot()
     }
 
     init {
-        val request = NetworkRequest.Builder()
-            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-            .build()
-        cm.registerNetworkCallback(request, object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) { _online.value = snapshot() }
-            override fun onLost(network: Network) { _online.value = snapshot() }
-            // Fires for whichever network changed, which is often not the one we are using —
-            // so re-read the active network rather than trusting this one's verdict.
+        cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+            // onAvailable is deliberately not handled: on API 26+ it is always followed by
+            // onCapabilitiesChanged, and a network that has just appeared is not validated yet.
             override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
-                _online.value = snapshot()
+                lastCaps = caps
+                _online.value = usable(caps) && !blocked
+            }
+            override fun onBlockedStatusChanged(network: Network, isBlocked: Boolean) {
+                blocked = isBlocked
+                _online.value = usable(lastCaps) && !isBlocked
+            }
+            override fun onLost(network: Network) {
+                lastCaps = null
+                _online.value = false
             }
         })
+        scope.launch {
+            while (true) {
+                delay(OFFLINE_RECHECK_MS)
+                if (!_online.value) recheck()
+            }
+        }
+    }
+
+    private companion object {
+        const val OFFLINE_RECHECK_MS = 10_000L
     }
 }

@@ -49,7 +49,7 @@ enum class TillGate { NONE, OPEN_REQUIRED, STALE_CLOSE_REQUIRED }
 @HiltViewModel
 class RootViewModel @Inject constructor(
     private val session: SessionRepository,
-    connectivity: ConnectivityObserver,
+    private val connectivity: ConnectivityObserver,
     private val outbox: OutboxRepository,
     private val offlineSales: mu.carfection.pos.core.sync.OfflineSaleRepository,
     private val catalog: CatalogRepository,
@@ -91,6 +91,10 @@ class RootViewModel @Inject constructor(
     private val _syncing = MutableStateFlow(false)
     val syncing = _syncing.asStateFlow()
     fun syncNow() {
+        // Re-read the network first: a tablet that slept can sit on "Offline" with a good
+        // Wi-Fi, and nothing below runs while it believes that. This never forces "online" —
+        // it only asks the system again, so a real outage still reads Offline.
+        connectivity.recheck()
         if (_syncing.value) return
         viewModelScope.launch {
             _syncing.value = true
