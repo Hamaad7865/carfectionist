@@ -28,11 +28,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ErrorOutline
-import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.ReceiptLong
-import androidx.compose.material.icons.outlined.RemoveShoppingCart
-import androidx.compose.material.icons.outlined.Warehouse
-import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -45,7 +41,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -82,12 +77,11 @@ import mu.carfection.pos.ui.theme.Warning
 //
 // Everything here READS, except the one write the classic screen already has: Adjust, which opens
 // the same AdjustModal (a reason is required) and posts through StockViewModel.adjApply. Counts,
-// the status tiles, the size/brand filters, the weekly bars and the days-left estimate are
+// the size/brand filters, the weekly bars and the days-left estimate are
 // worked out from what the view model loaded — nothing new is stored.
 
 internal const val TYRE_STOCK = true
 
-private enum class Status { ALL, LOW, OUT }
 private enum class Where(val label: String) { SHOP("Shop"), WAREHOUSE("Warehouse"), BOTH("All places") }
 
 private val AmberSoft = Color(0xFFFFF3DC)
@@ -134,7 +128,6 @@ private fun Label(t: String, color: Color = TextMuted, modifier: Modifier = Modi
 
 @Composable
 internal fun TyreStock(s: StockState, vm: StockViewModel) {
-    var status by rememberSaveable { mutableStateOf(Status.ALL) }
     var where by rememberSaveable { mutableStateOf(Where.SHOP) }
     var width by rememberSaveable { mutableStateOf("") }
     var profile by rememberSaveable { mutableStateOf("") }
@@ -143,7 +136,8 @@ internal fun TyreStock(s: StockState, vm: StockViewModel) {
 
     val byId = remember(s.products) { s.products.associateBy { it.id } }
     // Tab (category) and the search box are the view model's own filters; the size boxes, brand
-    // ticks and status tiles narrow that list here.
+    // ticks narrow that list here. (The four count tiles above the filters were removed on
+    // 2026-11-28 at the owner's request: the screen is for the stock itself, not summaries.)
     val base = vm.items(s)
     val wq = width.toIntOrNull(); val pq = profile.toIntOrNull(); val rq = rim.replace(',', '.').toDoubleOrNull()
     val sized = base.filter { i ->
@@ -153,9 +147,7 @@ internal fun TyreStock(s: StockState, vm: StockViewModel) {
     val brandRows = sized.mapNotNull { byId[it.id]?.brand?.trim()?.ifBlank { null } }
         .groupBy { it.lowercase() }.map { (k, v) -> Triple(k, v.first(), v.size) }.sortedByDescending { it.third }
     val branded = sized.filter { brands.isEmpty() || byId[it.id]?.brand?.trim()?.lowercase() in brands }
-    val shown = branded.filter {
-        when (status) { Status.ALL -> true; Status.LOW -> it.low && !it.zero; Status.OUT -> it.zero }
-    }
+    val shown = branded
 
     // The detail panel follows the first product in view until the cashier picks one, and moves
     // on when a filter hides the one it was showing.
@@ -166,19 +158,20 @@ internal fun TyreStock(s: StockState, vm: StockViewModel) {
 
     BoxWithConstraints(Modifier.fillMaxSize().background(ScreenBg)) {
         val wide = maxWidth >= 1100.dp
+        // Width left for the list column once the detail panel takes its 400 dp.
+        val column = if (wide) maxWidth - 450.dp else maxWidth - 34.dp
         Row(Modifier.fillMaxSize().padding(start = 18.dp, top = 14.dp, end = 16.dp, bottom = 14.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Header(s, vm)
-                StatusTiles(s, base, status) { status = if (status == it) Status.ALL else it }
+                Header(s, vm, showSubtitle = column >= 1000.dp)
                 Filters(
-                    s, vm, width, profile, rim, brandRows, brands, where,
+                    s, vm, compact = column < 900.dp, width, profile, rim, brandRows, brands, where,
                     onWidth = { width = it.filter(Char::isDigit).take(3) },
                     onProfile = { profile = it.filter(Char::isDigit).take(2) },
                     onRim = { v -> rim = v.filter { it.isDigit() || it == '.' || it == ',' }.take(4) },
                     onBrand = { k -> brands = if (k in brands) brands - k else brands + k },
                     onAllBrands = { brands = emptySet() },
                     onWhere = { where = it },
-                    onClear = { width = ""; profile = ""; rim = ""; brands = emptySet(); status = Status.ALL },
+                    onClear = { width = ""; profile = ""; rim = ""; brands = emptySet() },
                 )
                 if (s.loading) Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                     Text("Loading stock…", color = TextMuted, fontFamily = Barlow, fontSize = 15.sp)
@@ -190,13 +183,15 @@ internal fun TyreStock(s: StockState, vm: StockViewModel) {
 }
 
 @Composable
-private fun Header(s: StockState, vm: StockViewModel) {
+private fun Header(s: StockState, vm: StockViewModel, showSubtitle: Boolean) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("STOCK", color = TextPrimary, fontFamily = Condensed, fontWeight = FontWeight.Bold, fontSize = 32.sp, letterSpacing = 2.sp)
-        Text(
+        // The subtitle only explains the page; on a narrow canvas it would be a cut-off sentence,
+        // so it gives its room to the search box instead.
+        if (showSubtitle) Text(
             "Shop and warehouse counts, what's running low, and every move", color = TextMuted, fontFamily = Barlow,
             fontWeight = FontWeight.Medium, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
-        )
+        ) else Spacer(Modifier.weight(1f))
         FilledInput(
             value = s.query, onValueChange = vm::setQuery, placeholder = "Search or scan…",
             modifier = Modifier.width(260.dp), height = 44.dp, radius = 12.dp, bg = CardBg, leadingSearch = true,
@@ -213,54 +208,24 @@ private fun Header(s: StockState, vm: StockViewModel) {
 }
 
 @Composable
-private fun StatusTiles(s: StockState, items: List<StockItem>, status: Status, onPick: (Status) -> Unit) {
-    val low = items.count { it.low && !it.zero }
-    val out = items.count { it.zero }
-    val away = items.sumOf { s.elsewhereOnHand[it.id] ?: 0 }
-    val shop = items.sumOf { it.onHand.coerceAtLeast(0) }
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Tile(Icons.Outlined.Inventory2, Accent, BlueSoft, "${items.size}", "products · $shop in shop", status == Status.ALL, Modifier.weight(1f)) { onPick(Status.ALL) }
-        Tile(Icons.Outlined.WarningAmber, Warning, AmberSoft, "$low", "running low", status == Status.LOW, Modifier.weight(1f)) { onPick(Status.LOW) }
-        Tile(Icons.Outlined.RemoveShoppingCart, Danger, RedSoft, "$out", "out of stock in the shop", status == Status.OUT, Modifier.weight(1f)) { onPick(Status.OUT) }
-        Tile(Icons.Outlined.Warehouse, Success, GreenSoft, "$away", "units in the warehouse", false, Modifier.weight(1f), null)
-    }
-}
-
-@Composable
-private fun Tile(icon: ImageVector, ink: Color, soft: Color, big: String, sub: String, on: Boolean, modifier: Modifier, onClick: (() -> Unit)?) {
-    Row(
-        modifier.height(78.dp).background(CardBg, RoundedCornerShape(16.dp))
-            .border(2.dp, if (on) ink else CardBg, RoundedCornerShape(16.dp))
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-            .padding(horizontal = 16.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        Box(Modifier.size(44.dp).background(soft, CircleShape), contentAlignment = Alignment.Center) {
-            Icon(icon, contentDescription = null, tint = ink, modifier = Modifier.size(22.dp))
-        }
-        Column(Modifier.weight(1f)) {
-            Text(big, color = TextPrimary, fontFamily = Condensed, fontWeight = FontWeight.Bold, fontSize = 30.sp, lineHeight = 30.sp)
-            Text(sub, color = TextSecondary, fontFamily = Barlow, fontWeight = FontWeight.Medium, fontSize = 13.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-    }
-}
-
-@Composable
 private fun Filters(
-    s: StockState, vm: StockViewModel,
+    s: StockState, vm: StockViewModel, compact: Boolean,
     width: String, profile: String, rim: String,
     brandRows: List<Triple<String, String, Int>>, brands: Set<String>, where: Where,
     onWidth: (String) -> Unit, onProfile: (String) -> Unit, onRim: (String) -> Unit,
     onBrand: (String) -> Unit, onAllBrands: () -> Unit, onWhere: (Where) -> Unit, onClear: () -> Unit,
 ) {
     Column(Modifier.fillMaxWidth().background(CardBg, RoundedCornerShape(16.dp)).padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        // A narrow list column (detail panel open on a 1280 dp tablet) tightens the size boxes and
+        // the Shop/Warehouse toggle so the row fits instead of wrapping "All places".
+        val box = if (compact) 88.dp else 120.dp
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 10.dp)) {
             if (s.products.any { it.tyreWidth != null }) {
-                SizeBox("WIDTH", width, onWidth, Modifier.width(120.dp))
+                SizeBox("WIDTH", width, onWidth, Modifier.width(box))
                 Text("/", color = Color(0xFFC2CBD5), fontFamily = Condensed, fontWeight = FontWeight.SemiBold, fontSize = 26.sp)
-                SizeBox("PROFILE", profile, onProfile, Modifier.width(120.dp))
+                SizeBox("PROFILE", profile, onProfile, Modifier.width(box))
                 Text("R", color = Color(0xFFC2CBD5), fontFamily = Condensed, fontWeight = FontWeight.SemiBold, fontSize = 26.sp)
-                SizeBox("RIM", rim, onRim, Modifier.width(120.dp))
+                SizeBox("RIM", rim, onRim, Modifier.width(box))
             }
             Spacer(Modifier.weight(1f))
             // Which count the list shows: the shop floor (what the till sells), the warehouse, or both.
@@ -269,9 +234,9 @@ private fun Filters(
                     val on = w == where
                     Box(
                         Modifier.height(44.dp).background(if (on) CardBg else Color.Transparent, RoundedCornerShape(9.dp))
-                            .clickable { onWhere(w) }.padding(horizontal = 16.dp),
+                            .clickable { onWhere(w) }.padding(horizontal = if (compact) 12.dp else 16.dp),
                         contentAlignment = Alignment.Center,
-                    ) { Text(w.label, color = if (on) TextPrimary else TextSecondary, fontFamily = Barlow, fontWeight = if (on) FontWeight.Bold else FontWeight.SemiBold, fontSize = 14.5.sp) }
+                    ) { Text(w.label, color = if (on) TextPrimary else TextSecondary, fontFamily = Barlow, fontWeight = if (on) FontWeight.Bold else FontWeight.SemiBold, fontSize = 14.5.sp, maxLines = 1, softWrap = false) }
                 }
             }
             val any = width.isNotEmpty() || profile.isNotEmpty() || rim.isNotEmpty() || brands.isNotEmpty()
@@ -499,9 +464,14 @@ private fun DetailPanel(s: StockState, vm: StockViewModel, i: StockItem?, p: Sto
 
 @Composable
 private fun Figure(label: String, value: String, ink: Color, modifier: Modifier) = Column(
-    modifier.background(Inset, RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 10.dp),
+    modifier.background(Inset, RoundedCornerShape(12.dp)).padding(horizontal = 10.dp, vertical = 10.dp),
 ) {
-    Label(label)
+    // Tighter tracking than other labels: three figures share a 400 dp panel, and "WAREHOUSE"
+    // at the usual 1.6 sp cut off to "WAREHOU…".
+    Text(
+        label, color = TextMuted, fontFamily = Barlow, fontWeight = FontWeight.Bold, fontSize = 11.sp, letterSpacing = 0.8.sp,
+        maxLines = 1, overflow = TextOverflow.Ellipsis,
+    )
     Text(value, color = ink, fontFamily = Condensed, fontWeight = FontWeight.Bold, fontSize = 30.sp, lineHeight = 32.sp)
 }
 

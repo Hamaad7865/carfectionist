@@ -18,6 +18,10 @@ object Brand {
     const val LOCATION = "Helvetia"
     const val USE_BRAND_LOCATION = false
     val logo: Int = R.drawable.logo_carfectionist
+
+    /** Minimum layout canvas in dp (see the tyre flavor). 0 = keep the device's own density:
+     *  Carfectionist's staff asked for a BIGGER UI, so its till is never scaled down. */
+    const val MIN_CANVAS_DP = 0
 }
 
 // ─── Design tokens — LIGHT theme; layout per the Detailing POS handoff ────────

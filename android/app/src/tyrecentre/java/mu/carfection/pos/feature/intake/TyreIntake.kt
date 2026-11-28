@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -166,18 +167,19 @@ internal fun TyreIntakeScreen(
 
 @Composable
 private fun IntakeHeading(state: IntakeState, vm: IntakeViewModel) {
-    Row(Modifier.fillMaxWidth().height(68.dp), verticalAlignment = Alignment.CenterVertically) {
+    // One line, no subtitle: the whole intake has to fit the tablet without scrolling.
+    Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(
-        Modifier.size(52.dp)
+        Modifier.size(44.dp)
             .shadow(5.dp, RoundedCornerShape(16.dp), clip = false, ambientColor = Color(0x18101A24), spotColor = Color(0x28101A24))
             .background(CardBg, RoundedCornerShape(16.dp))
             .border(1.dp, Hairline, RoundedCornerShape(16.dp)),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(Icons.AutoMirrored.Outlined.Assignment, null, tint = Accent, modifier = Modifier.size(24.dp))
+            Icon(Icons.AutoMirrored.Outlined.Assignment, null, tint = Accent, modifier = Modifier.size(22.dp))
         }
         Spacer(Modifier.width(13.dp))
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                 Text(
                     "NEW VEHICLE INTAKE",
@@ -188,15 +190,6 @@ private fun IntakeHeading(state: IntakeState, vm: IntakeViewModel) {
                 )
                 StatusPill("WALK-IN", AccentSoft, Accent)
             }
-            Text(
-                "Capture the customer, vehicle and requested work before opening the quotation.",
-                fontFamily = Barlow,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 15.sp,
-                color = TextMuted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
         }
         val hasDraft = state.customer != null || state.query.isNotBlank() || state.picked.isNotEmpty()
         if (hasDraft) {
@@ -619,8 +612,9 @@ private fun WorkRequestStep(s: IntakeState, vm: IntakeViewModel) {
         PanelHeader(3, "Work requested", "Tap one or more services", Icons.Outlined.Build) {
             StatusPill("FAST INTAKE", Color(0xFFFFF6E8), Warning)
         }
+        // Four equal tiles across the panel — no sideways scroll hiding the fourth service.
         Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            Modifier.fillMaxWidth().height(IntrinsicSize.Min),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             ServiceTile(
@@ -628,24 +622,28 @@ private fun WorkRequestStep(s: IntakeState, vm: IntakeViewModel) {
                 Icons.Outlined.TireRepair,
                 "Fit / change tyres",
                 s.tyreServices.contains(TyreIntakeService.REPLACEMENT),
+                Modifier.weight(1f).fillMaxHeight(),
             ) { vm.toggleTyreService(TyreIntakeService.REPLACEMENT) }
             ServiceTile(
                 TyreIntakeService.PUNCTURE,
                 Icons.Outlined.TripOrigin,
                 "Inspect & repair",
                 s.tyreServices.contains(TyreIntakeService.PUNCTURE),
+                Modifier.weight(1f).fillMaxHeight(),
             ) { vm.toggleTyreService(TyreIntakeService.PUNCTURE) }
             ServiceTile(
                 TyreIntakeService.BALANCING,
                 Icons.Outlined.Speed,
                 "Vibration check",
                 s.tyreServices.contains(TyreIntakeService.BALANCING),
+                Modifier.weight(1f).fillMaxHeight(),
             ) { vm.toggleTyreService(TyreIntakeService.BALANCING) }
             ServiceTile(
                 TyreIntakeService.ALIGNMENT,
                 Icons.Outlined.Build,
                 "Steering / wear",
                 s.tyreServices.contains(TyreIntakeService.ALIGNMENT),
+                Modifier.weight(1f).fillMaxHeight(),
             ) { vm.toggleTyreService(TyreIntakeService.ALIGNMENT) }
         }
 
@@ -695,8 +693,20 @@ private fun WorkRequestStep(s: IntakeState, vm: IntakeViewModel) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 FieldLabel("CUSTOMER CONCERN")
-                Spacer(Modifier.weight(1f))
+                Spacer(Modifier.width(10.dp))
                 Text("${s.concern.length}/320", fontFamily = Barlow, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, color = TextMuted)
+                Spacer(Modifier.weight(1f))
+                // Keys received sits on the concern's label row (it used to be a row of its own,
+                // with a hint line) so the form fits the tablet without scrolling.
+                Row(
+                    Modifier.clickable { vm.toggleKeysReceived() },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    CheckBox(s.keysReceived)
+                    Icon(Icons.Outlined.VpnKey, null, tint = if (s.keysReceived) Accent else TextMuted, modifier = Modifier.size(16.dp))
+                    Text("Keys received", fontFamily = Barlow, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp, color = TextPrimary)
+                }
             }
             var pickConcern by rememberSaveable { mutableStateOf(false) }
             MultilineEntry(s.concern, vm::setConcern, "What the customer says — or tap the list icon", onPick = { pickConcern = true })
@@ -716,27 +726,6 @@ private fun WorkRequestStep(s: IntakeState, vm: IntakeViewModel) {
             }
         }
 
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Row(
-                Modifier.clickable { vm.toggleKeysReceived() },
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                CheckBox(s.keysReceived)
-                Icon(Icons.Outlined.VpnKey, null, tint = if (s.keysReceived) Accent else TextMuted, modifier = Modifier.size(16.dp))
-                Text("Keys received", fontFamily = Barlow, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp, color = TextPrimary)
-            }
-            Spacer(Modifier.weight(1f))
-            Text(
-                "The request is saved with the quotation draft.",
-                fontFamily = Barlow,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 13.sp,
-                color = TextMuted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
     }
 }
 
@@ -924,24 +913,26 @@ private fun DarkCheck(label: String, ready: Boolean) {
 
 @Composable
 private fun ServiceTile(service: TyreIntakeService, icon: ImageVector, caption: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    Row(
-        modifier.width(196.dp).height(104.dp)
+    // Icon beside the name, tick in the corner: as short as a tile can be (the intake must fit
+    // without scrolling) while the name still wraps on a word, never mid-word.
+    Box(
+        modifier.heightIn(min = 84.dp)
             .shadow(if (selected) 5.dp else 2.dp, RoundedCornerShape(16.dp), clip = false, ambientColor = Color(0x16101A24), spotColor = Color(0x24101A24))
             .background(if (selected) AccentSoft else CardBg, RoundedCornerShape(16.dp))
             .border(if (selected) 1.5.dp else 1.dp, if (selected) Accent else Hairline, RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)
-            .padding(14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+            .padding(12.dp),
     ) {
-        Box(Modifier.size(42.dp).background(if (selected) Accent else InsetAlt, RoundedCornerShape(13.dp)), contentAlignment = Alignment.Center) {
-            Icon(icon, null, tint = if (selected) AccentInk else TextSecondary, modifier = Modifier.size(19.dp))
+        Row(Modifier.fillMaxWidth().align(Alignment.CenterStart).padding(end = 18.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Box(Modifier.size(38.dp).background(if (selected) Accent else InsetAlt, RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
+                Icon(icon, null, tint = if (selected) AccentInk else TextSecondary, modifier = Modifier.size(19.dp))
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(service.label, fontFamily = Barlow, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp, color = TextPrimary, maxLines = 2, lineHeight = 17.sp)
+                Text(caption, fontFamily = Barlow, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, color = TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(service.label, fontFamily = Barlow, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp, color = TextPrimary, maxLines = 2, lineHeight = 17.sp)
-            Text(caption, fontFamily = Barlow, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, color = TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        CheckBox(selected, size = 17.dp)
+        Box(Modifier.align(Alignment.TopEnd)) { CheckBox(selected, size = 17.dp) }
     }
 }
 
@@ -952,8 +943,8 @@ private fun TcPanel(modifier: Modifier = Modifier, content: @Composable androidx
             .shadow(4.dp, TcPanelShape, clip = false, ambientColor = Color(0x12101A24), spotColor = Color(0x20101A24))
             .background(CardBg, TcPanelShape)
             .border(1.dp, Hairline, TcPanelShape)
-            .padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+            .padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
         content = content,
     )
 }
@@ -1089,7 +1080,7 @@ private fun MultilineEntry(value: String, onValueChange: (String) -> Unit, place
     BasicTextField(
         value = value,
         onValueChange = onValueChange,
-        modifier = Modifier.fillMaxWidth().heightIn(min = 72.dp).background(CardBg, RoundedCornerShape(12.dp))
+        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).background(CardBg, RoundedCornerShape(12.dp))
             .border(1.dp, Hairline, RoundedCornerShape(12.dp))
             .padding(start = 14.dp, top = 12.dp, bottom = 12.dp, end = if (onPick != null) 60.dp else 14.dp),
         textStyle = TextStyle(fontFamily = Barlow, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, lineHeight = 22.sp, color = TextPrimary),

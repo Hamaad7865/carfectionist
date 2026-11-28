@@ -22,6 +22,16 @@ object Brand {
     const val LOCATION = "Ecroignard"
     const val USE_BRAND_LOCATION = true
     val logo: Int = R.drawable.tc_logo
+
+    /**
+     * The narrowest layout canvas (in dp, along the long edge) the screens get. The tyre
+     * centre's 1920×1200 tablet ships at ~300 dpi, i.e. a ~960 dp canvas, and every screen —
+     * laid out for ~1280 dp — came out oversized with cut-off text. Below this width the
+     * activity lowers its density so the long edge is exactly this many dp (MainActivity).
+     * 1280 still felt zoomed in to the owner (2026-11-28), so it is 1440. Raise it to zoom out
+     * further, lower it to zoom in — this one number is the tyre app's zoom.
+     */
+    const val MIN_CANVAS_DP = 1440
 }
 
 val Accent = Color(0xFF2B8CFF)

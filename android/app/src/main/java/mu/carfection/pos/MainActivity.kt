@@ -1,7 +1,9 @@
 package mu.carfection.pos
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -48,6 +50,14 @@ class MainActivity : ComponentActivity() {
     private val askNotifications =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
+    // Gives the screens at least Brand.MIN_CANVAS_DP of width on a dense tablet by lowering the
+    // density (so everything — boxes and text — shrinks together, keeping the design's
+    // proportions). Configuration and LocalDensity both follow, so the compact breakpoints in
+    // PosShell/CounterScreen see the same canvas the layouts get.
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(canvasContext(newBase))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -86,4 +96,35 @@ class MainActivity : ComponentActivity() {
     private fun routeToJob(intent: Intent?) {
         intent?.getStringExtra(EXTRA_JOB_ID)?.let { openJobBus.request(it) }
     }
+}
+
+/**
+ * [base] with its density lowered so the long edge of the screen is at least
+ * [mu.carfection.pos.ui.theme.Brand.MIN_CANVAS_DP] dp. Unchanged when the brand opts out (0) or
+ * the screen is already that wide. The system font size is also capped at 1.15× here, because
+ * the theme already raises every sp by PosFontScale and the two multiply.
+ */
+internal fun canvasContext(base: Context): Context {
+    val minDp = mu.carfection.pos.ui.theme.Brand.MIN_CANVAS_DP
+    if (minDp <= 0) return base
+    val metrics = base.resources.displayMetrics
+    val config = base.resources.configuration
+    val longPx = maxOf(metrics.widthPixels, metrics.heightPixels)
+    val dpi = config.densityDpi
+    val fitDpi = longPx * 160 / minDp
+    val maxFont = 1.15f
+    if (dpi <= fitDpi && config.fontScale <= maxFont) return base
+    val override = Configuration(config).apply {
+        if (dpi > fitDpi) {
+            // The dp sizes do not follow densityDpi on their own: rescale them too, or the
+            // compact breakpoints keep seeing the old, narrower canvas.
+            fun rescale(dp: Int) = if (dp == Configuration.SCREEN_WIDTH_DP_UNDEFINED) dp else dp * dpi / fitDpi
+            screenWidthDp = rescale(screenWidthDp)
+            screenHeightDp = rescale(screenHeightDp)
+            smallestScreenWidthDp = rescale(smallestScreenWidthDp)
+            densityDpi = fitDpi
+        }
+        fontScale = minOf(fontScale, maxFont)
+    }
+    return base.createConfigurationContext(override)
 }
