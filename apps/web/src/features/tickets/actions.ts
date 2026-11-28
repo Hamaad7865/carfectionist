@@ -6,6 +6,7 @@ import { createClient } from "@/lib/supabase/server";
 import { requireRole } from "@/lib/auth/session";
 import { getReceipt } from "@/lib/supabase/queries/receipt";
 import { receiptToken } from "@/lib/receipt-token";
+import { publicOrigin } from "@/lib/public-origin";
 import { sendReceiptEmail } from "@/lib/email";
 import { logAudit } from "@/lib/supabase/audit";
 
@@ -25,7 +26,7 @@ export async function sendReceiptEmailAction(input: z.infer<typeof schema>): Pro
 
   const host = (await headers()).get("host") ?? "app-carfectionist.com";
   const proto = host.startsWith("localhost") || host.startsWith("127.") ? "http" : "https";
-  const link = `${proto}://${host}/t/${encodeURIComponent(await receiptToken(p.data.docId))}`;
+  const link = `${publicOrigin(`${proto}://${host}`, ctx.tenantId)}/t/${encodeURIComponent(await receiptToken(p.data.docId))}`;
 
   const sent = await sendReceiptEmail({
     to: p.data.email,

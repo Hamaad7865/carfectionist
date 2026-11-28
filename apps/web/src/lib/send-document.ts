@@ -10,6 +10,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { recordOutbound } from "@/lib/wa-inbox";
 import * as wa from "@/lib/whatsapp";
 import { hasWhatsApp, NO_WHATSAPP } from "@/lib/auth/roles";
+import { publicOrigin } from "@/lib/public-origin";
 
 // One send path for tablet + web: render the exact document PDF and deliver it
 // by email (attachment + download link) or WhatsApp (utility template with a
@@ -239,7 +240,7 @@ async function deliverOne(i: SendDocumentInput, loaded: any = null): Promise<{ o
       if (e instanceof PdfConfigError) return { ok: false, error: "PDF generation isn't configured on this deployment." };
       return { ok: false, error: `Could not render the PDF: ${(e as Error).message}` };
     }
-    const link = `${i.origin}/api/public/doc/${encodeURIComponent(await docToken(i.docId))}/pdf`;
+    const link = `${publicOrigin(i.origin, d.tenant_id)}/api/public/doc/${encodeURIComponent(await docToken(i.docId))}/pdf`;
     const r = await sendDocumentEmail({
       to,
       docKind: kind,
@@ -294,7 +295,7 @@ async function deliverOne(i: SendDocumentInput, loaded: any = null): Promise<{ o
     }
 
     const token = await docToken(i.docId);
-    const link = `${i.origin}/api/public/doc/${encodeURIComponent(token)}/pdf`;
+    const link = `${publicOrigin(i.origin, d.tenant_id)}/api/public/doc/${encodeURIComponent(token)}/pdf`;
     const K = KIND_CAP[d.doc_type] ?? "Document";
     const filename = `${K.toLowerCase().replace(/\s+/g, "-")}-${String(d.number).toLowerCase()}-carfectionist-${slug(customerName)}.pdf`;
 

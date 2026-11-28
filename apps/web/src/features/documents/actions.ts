@@ -499,13 +499,15 @@ export async function getSendContextAction(documentId: string): Promise<{ ok: tr
 /** A public, unguessable link to this document's PDF — for the "Share" action
  *  (copy and paste anywhere). Possession of the token is the authorisation. */
 export async function publicDocLinkAction(documentId: string): Promise<{ ok: true; url: string } | { ok: false; error: string }> {
-  await requireRole(...WRITE_ROLES);
+  const ctx = await requireRole(...WRITE_ROLES);
   if (!/^[0-9a-f-]{36}$/i.test(documentId)) return { ok: false, error: "Invalid document." };
   const { docToken } = await import("@/lib/receipt-token");
+  const { publicOrigin } = await import("@/lib/public-origin");
   const { headers } = await import("next/headers");
   const host = (await headers()).get("host") ?? "app-carfectionist.com";
   const proto = host.startsWith("localhost") || host.startsWith("127.") ? "http" : "https";
-  return { ok: true, url: `${proto}://${host}/api/public/doc/${encodeURIComponent(await docToken(documentId))}/pdf` };
+  const origin = publicOrigin(`${proto}://${host}`, ctx.tenantId);
+  return { ok: true, url: `${origin}/api/public/doc/${encodeURIComponent(await docToken(documentId))}/pdf` };
 }
 
 // ── Archive ───────────────────────────────────────────────────────────────────
