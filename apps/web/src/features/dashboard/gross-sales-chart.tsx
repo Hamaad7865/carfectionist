@@ -8,12 +8,23 @@ import {
   type ReactElement,
 } from 'react';
 import {
+  AnimatePresence,
+  motion,
+  useReducedMotion,
+  type Transition,
+} from 'framer-motion';
+import {
   Area,
   AreaChart,
   CartesianGrid,
   Tooltip,
   XAxis,
   YAxis,
+  useActiveTooltipCoordinate,
+  useActiveTooltipDataPoints,
+  useIsTooltipActive,
+  usePlotArea,
+  useYAxisScale,
 } from 'recharts';
 
 import { formatMURShelf } from '@/lib/money';
@@ -108,6 +119,73 @@ export interface GrossSalesAreaOptions<T> {
   height?: number;
 }
 
+/** The restopos hover: a crosshair and one dot per band that glide from day to day on a
+ *  spring instead of jumping, fading in and out with the pointer. Lives inside the chart so it
+ *  can read the active day and the y scale from recharts. */
+const GLIDE: Transition = { type: 'spring', duration: 0.3, bounce: 0 };
+
+function GlideHover({
+  series,
+  colours,
+}: {
+  series: GrossSalesSeries[];
+  colours: GrossSalesColours;
+}) {
+  const reduce = useReducedMotion();
+  const active = useIsTooltipActive();
+  const coordinate = useActiveTooltipCoordinate();
+  const rows = useActiveTooltipDataPoints<Record<string, unknown>>();
+  const yScale = useYAxisScale();
+  const plot = usePlotArea();
+  const row = rows?.[0];
+  const show = active && coordinate && row && yScale && plot;
+  const move = reduce ? { duration: 0 } : GLIDE;
+
+  // Each band's top edge: the running total of the bands beneath it, plus its own.
+  let running = 0;
+  const tops = show
+    ? series.map((s) => {
+        running += Number(row[s.key]) || 0;
+        return Number(yScale(running)) || 0;
+      })
+    : [];
+
+  return (
+    <AnimatePresence>
+      {show && (
+        <motion.g
+          key="glide"
+          pointerEvents="none"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.12 }}
+        >
+          <motion.line
+            stroke={colours.cursor}
+            strokeWidth={1}
+            initial={false}
+            animate={{ x1: coordinate.x, x2: coordinate.x, y1: plot.y, y2: plot.y + plot.height }}
+            transition={move}
+          />
+          {series.map((s, i) => (
+            <motion.circle
+              key={s.key}
+              r={4.5}
+              fill={colours.dotFill}
+              stroke={s.colour}
+              strokeWidth={2}
+              initial={false}
+              animate={{ cx: coordinate.x, cy: tops[i] }}
+              transition={move}
+            />
+          ))}
+        </motion.g>
+      )}
+    </AnimatePresence>
+  );
+}
+
 export function grossSalesArea<T>({
   data,
   series,
@@ -175,7 +253,9 @@ export function grossSalesArea<T>({
       />
       <Tooltip
         content={tooltip}
-        cursor={{ stroke: colours.cursor, strokeWidth: 1 }}
+        cursor={false}
+        animationDuration={300}
+        animationEasing="ease-out"
       />
       {series.map((s, i) => (
         <Area
@@ -188,10 +268,11 @@ export function grossSalesArea<T>({
           strokeWidth={2}
           fill={`url(#${gradientId}-${i})`}
           dot={false}
-          activeDot={{ r: 4.5, fill: colours.dotFill, stroke: s.colour, strokeWidth: 2 }}
+          activeDot={false}
           isAnimationActive={false}
         />
       ))}
+      <GlideHover series={series} colours={colours} />
     </AreaChart>
   );
 }
