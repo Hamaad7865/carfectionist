@@ -1,88 +1,33 @@
 'use client';
 
-import {
-  cloneElement,
-  useEffect,
-  useRef,
-  useState,
-  type ReactElement,
-} from 'react';
+import Link from 'next/link';
+import { ArrowUpRight } from 'lucide-react';
+import { useEffect, useState } from 'react';
 
 import { formatMUR } from '@/lib/money';
-import {
-  Bar,
-  CartesianGrid,
-  ComposedChart,
-  Legend,
-  Line,
-  ReferenceLine,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from 'recharts';
-
-const CHART_HEIGHT = 360;
-
-/**
- * Recharts' ResponsiveContainer intermittently latches onto a near-zero height
- * on first paint (React 19 + a fixed-height flex parent) and never recovers —
- * the chart collapsed to a 14px sliver inside a 360px box, leaving a dead white
- * gap the owner reported. So we don't ask it to size the height at all: we
- * measure the available WIDTH ourselves and hand the chart explicit numeric
- * width + a fixed height, which cannot collapse. The child (a <ComposedChart>)
- * is cloned with those dims, so its axes stay real elements in the tree — the
- * accessibility test still finds the YAxis without a browser.
- */
-function ChartAutoWidth({
-  minWidth,
-  children,
-}: {
-  minWidth: number;
-  children: ReactElement;
-}) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(minWidth);
-
-  useEffect(() => {
-    // The scroll viewport (our parent) is the available width; the chart may be
-    // wider (min 720) and scroll inside it. Measuring the parent, not ourselves,
-    // avoids a feedback loop with our own width.
-    const host = ref.current?.parentElement;
-    if (!host) return;
-    const measure = () =>
-      setWidth(Math.max(minWidth, Math.floor(host.clientWidth)));
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(host);
-    return () => observer.disconnect();
-  }, [minWidth]);
-
-  return (
-    <div ref={ref} style={{ width, height: CHART_HEIGHT }}>
-      {cloneElement(children as ReactElement<{ width: number; height: number }>, {
-        width,
-        height: CHART_HEIGHT,
-      })}
-    </div>
-  );
-}
 
 import {
-  formatCompactMUR,
-  type SalesPerformanceData,
-  type SalesPoint,
-} from './sales-performance';
+  ChartAutoWidth,
+  GrossSalesLegend,
+  dayRangeLabel,
+  dayTickLabel,
+  grossSalesArea,
+} from './gross-sales-chart';
+import type { SalesPerformanceData, SalesPoint } from './sales-performance';
 import { SalesPeriodControls } from './SalesPeriodControls';
 
-type TooltipEntry = { payload?: SalesPoint };
+export { resolveSalesAxisDomain } from './gross-sales-chart';
 
-export function resolveSalesAxisDomain(
-  dataMin: number,
-  dataMax: number,
-): [number, number] {
-  if (dataMin === 0 && dataMax === 0) return [0, 100];
-  return [Math.min(dataMin, 0), Math.max(dataMax, 0)];
-}
+const CHART_HEIGHT = 300;
+const COUNTER = '#2b8cff';
+const WORKSHOP = '#6a5cff';
+/** Bottom band first: counter sales, with the workshop (service) sales stacked on top. */
+const SERIES = [
+  { key: 'counterCents', name: 'Counter / direct', colour: COUNTER },
+  { key: 'workshopCents', name: 'Workshop jobs', colour: WORKSHOP },
+];
+
+type TooltipEntry = { payload?: SalesPoint & { tick: string } };
 
 function SalesTooltip({
   active,
@@ -95,9 +40,9 @@ function SalesTooltip({
   if (!active || !point) return null;
 
   const values = [
-    ['Counter / direct', point.counterCents, '#2b8cff'],
-    ['Workshop jobs', point.workshopCents, '#6a5cff'],
-    ['Total incl. VAT', point.totalCents, '#1e6fe0'],
+    ['Counter / direct', point.counterCents, COUNTER],
+    ['Workshop jobs', point.workshopCents, WORKSHOP],
+    ['Gross sales', point.totalCents, null],
   ] as const;
 
   return (
@@ -113,7 +58,7 @@ function SalesTooltip({
           <span
             aria-hidden="true"
             className="size-2 rounded-sm"
-            style={{ backgroundColor: color }}
+            style={{ backgroundColor: color ?? 'transparent' }}
           />
           <span className="flex-1 text-muted">{label}</span>
           <span className="num font-bold text-ink">{formatMUR(cents)}</span>
@@ -142,8 +87,7 @@ export function ResponsiveSalesPerformanceChart({ data }: { data: SalesPerforman
 }
 
 /** Pure (no hooks), so it can be rendered or called directly. `narrow` = a phone:
- *  the whole period on one screen (thinner bars, every few day labels) instead of
- *  a 720px plot you must swipe sideways through. */
+ *  smaller ticks and fewer day labels so the whole period fits one screen. */
 export function SalesPerformanceChart({
   data,
   narrow = false,
@@ -151,12 +95,14 @@ export function SalesPerformanceChart({
   data: SalesPerformanceData;
   narrow?: boolean;
 }) {
-  const points = data.status === 'ready' ? data.points.length : 0;
-  const minPlotWidth = narrow
-    ? Math.max(280, points * 9)
-    : data.status === 'ready'
-      ? Math.max(720, points * 38)
-      : 720;
+  const hourly = data.period.bucket === 'hour';
+  const title = hourly ? 'Gross sales by hour' : 'Gross sales by day';
+  const points = data.points.map((point) => ({
+    ...point,
+    tick: hourly ? point.axisLabel : dayTickLabel(point.key),
+  }));
+  const minPlotWidth = narrow ? 280 : 560;
+  const height = narrow ? 240 : CHART_HEIGHT;
 
   return (
     <figure
@@ -169,21 +115,28 @@ export function SalesPerformanceChart({
             id="sales-performance-title"
             className="font-display text-[15px] font-extrabold text-ink"
           >
-            Sales performance
+            {title}
           </div>
           <div className="mt-0.5 text-[12.5px] font-medium text-muted">
-            Issued sales including VAT · {data.period.label}
+            {dayRangeLabel(data.period.from, data.period.to)} · incl. VAT
+          </div>
+          <div className="mt-2 flex items-baseline gap-2">
+            <span className="text-[11.5px] font-semibold uppercase tracking-[0.08em] text-faint">
+              Total incl. VAT
+            </span>
+            <span className="num text-[19.5px] font-extrabold text-ink-strong">
+              {data.status === 'ready' ? formatMUR(data.totalCents) : '—'}
+            </span>
           </div>
         </div>
         <div className="flex flex-col items-start gap-2 lg:items-end">
-          <div className="flex items-baseline gap-2 lg:flex-col lg:items-end lg:gap-0.5">
-            <div className="text-[11.5px] font-semibold uppercase tracking-[0.08em] text-faint">
-              Total incl. VAT
-            </div>
-            <div className="num text-[19.5px] font-extrabold text-ink-strong">
-              {data.status === 'ready' ? formatMUR(data.totalCents) : '—'}
-            </div>
-          </div>
+          <Link
+            href={`/sales-journal?from=${data.period.from}&to=${data.period.to}`}
+            className="inline-flex items-center gap-1 text-[12.5px] font-semibold text-link hover:underline"
+          >
+            Sales summary
+            <ArrowUpRight size={14} aria-hidden="true" />
+          </Link>
           <SalesPeriodControls period={data.period} />
         </div>
       </figcaption>
@@ -205,99 +158,32 @@ export function SalesPerformanceChart({
             </div>
           )}
           <div
-            className="mt-3 overflow-x-auto pb-1 focus-visible:rounded-[10px]"
+            className="mt-4 overflow-x-auto pb-1 focus-visible:rounded-[10px]"
             role="region"
             aria-label="Sales chart plot"
             tabIndex={0}
           >
-            <ChartAutoWidth minWidth={minPlotWidth}>
-                <ComposedChart
-                  data={data.points}
-                  width={minPlotWidth}
-                  height={narrow ? 280 : CHART_HEIGHT}
-                  accessibilityLayer
-                  margin={
-                    narrow
-                      ? { top: 8, right: 6, bottom: 36, left: 0 }
-                      : { top: 12, right: 18, bottom: 48, left: 8 }
-                  }
-                >
-                  <CartesianGrid
-                    vertical={false}
-                    stroke="rgba(15,23,32,0.08)"
-                    strokeDasharray="3 4"
-                  />
-                  <XAxis
-                    dataKey="axisLabel"
-                    interval={narrow ? 'preserveStartEnd' : 0}
-                    minTickGap={narrow ? 6 : undefined}
-                    angle={-35}
-                    textAnchor="end"
-                    height={narrow ? 52 : 64}
-                    tick={{ fill: '#68737f', fontSize: narrow ? 10 : 11 }}
-                    axisLine={{ stroke: 'rgba(15,23,32,0.12)' }}
-                    tickLine={false}
-                  />
-                  <YAxis
-                    domain={([dataMin, dataMax]) =>
-                      resolveSalesAxisDomain(dataMin, dataMax)
-                    }
-                    tickCount={data.hasSales ? 5 : 2}
-                    tickFormatter={formatCompactMUR}
-                    width={narrow ? 64 : 76}
-                    tick={{ fill: '#68737f', fontSize: narrow ? 10 : 11 }}
-                    axisLine={false}
-                    tickLine={false}
-                  />
-                  <Tooltip
-                    content={<SalesTooltip />}
-                    cursor={{ fill: 'rgba(43,140,255,0.05)' }}
-                  />
-                  <Legend
-                    verticalAlign="bottom"
-                    height={28}
-                    wrapperStyle={{ fontSize: 12 }}
-                  />
-                  <ReferenceLine
-                    y={0}
-                    stroke="rgba(15,23,32,0.32)"
-                    strokeWidth={1.2}
-                  />
-                  <Bar
-                    dataKey="counterCents"
-                    name="Counter / direct"
-                    stackId="sales"
-                    fill="#2b8cff"
-                    maxBarSize={narrow ? 14 : 28}
-                    isAnimationActive={false}
-                  />
-                  <Bar
-                    dataKey="workshopCents"
-                    name="Workshop jobs"
-                    stackId="sales"
-                    fill="#6a5cff"
-                    maxBarSize={narrow ? 14 : 28}
-                    radius={narrow ? [2, 2, 0, 0] : [4, 4, 0, 0]}
-                    isAnimationActive={false}
-                  />
-                  <Line
-                    dataKey="totalCents"
-                    name="Total incl. VAT"
-                    type="monotone"
-                    stroke="#1e6fe0"
-                    strokeWidth={2.25}
-                    dot={false}
-                    activeDot={{
-                      r: 4,
-                      fill: '#fff',
-                      stroke: '#1e6fe0',
-                      strokeWidth: 2,
-                    }}
-                    isAnimationActive={false}
-                  />
-                </ComposedChart>
+            <ChartAutoWidth minWidth={minPlotWidth} height={height}>
+              {grossSalesArea({
+                data: points,
+                series: SERIES,
+                labelKey: 'tick',
+                gradientId: 'cf-gross-sales-fill',
+                colours: {
+                  grid: 'rgba(15,23,32,0.08)',
+                  tick: '#68737f',
+                  cursor: 'rgba(15,23,32,0.18)',
+                  dotFill: '#fff',
+                },
+                tooltip: <SalesTooltip />,
+                hasSales: data.hasSales,
+                narrow,
+                width: minPlotWidth,
+                height,
+              })}
             </ChartAutoWidth>
           </div>
+          <GrossSalesLegend series={SERIES} className="mt-1 text-muted" />
           <div className="sr-only">
             <table>
               <caption>Sales including VAT by period and sales mode</caption>

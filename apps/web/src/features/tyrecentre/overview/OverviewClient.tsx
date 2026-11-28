@@ -3,7 +3,7 @@
 import { useMemo, useState, useTransition, type CSSProperties } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Car, Receipt, RefreshCw, Wallet } from "lucide-react";
+import { ArrowUpRight, Car, Receipt, RefreshCw, Wallet } from "lucide-react";
 import { NumberFlow } from "@/components/ui/number-flow";
 import { TcCard } from "@/components/tyrecentre/TcCard";
 import { TcBadge } from "@/components/tyrecentre/TcBadge";
@@ -12,6 +12,7 @@ import { TC_ROUND } from "@/components/tyrecentre/tc";
 import { ENTITY, entityColours, entityVars } from "@/lib/tyrecentre/entity-colours";
 import { formatMUR } from "@/lib/money";
 import { shortDay } from "@/features/tyrecentre/dashboard-series";
+import { ChartAutoWidth, GrossSalesLegend, dayRangeLabel, dayTickLabel, grossSalesArea } from "@/features/dashboard/gross-sales-chart";
 import {
   onSiteLabel,
   periodSummary,
@@ -189,35 +190,84 @@ const RANGES = [
 ] as const;
 type Range = (typeof RANGES)[number]["value"];
 
-/** Sales over 7 / 30 / 90 days: the period's total, each company's share and VAT, and one stacked
- *  bar per day in the companies' colours. Today's bar is ringed in lime. */
+/** One day's tooltip on the gross-sales line: the day, its total and (two companies) each one's share. */
+function TcSalesTip({
+  active,
+  payload,
+  companies,
+}: {
+  active?: boolean;
+  payload?: readonly { payload?: { day: string; total: number; perCompany: number[] } }[];
+  companies: OvCompany[];
+}) {
+  const point = payload?.[0]?.payload;
+  if (!active || !point) return null;
+  return (
+    <div className="min-w-[190px] rounded-[12px] border border-tc-line-2 bg-tc-card p-3 text-[12.5px] shadow-tc-card">
+      <div className="mb-1.5 font-bold text-tc-ink">{shortDay(point.day)}</div>
+      <div className="flex justify-between gap-3 py-0.5">
+        <span className="inline-flex items-center gap-1.5 text-tc-muted">
+          Gross sales
+        </span>
+        <span className="font-mono font-semibold tabular-nums text-tc-ink">{formatMUR(point.total)}</span>
+      </div>
+      {companies.length > 1 &&
+        companies.map((c, i) => (
+          <div key={c.id || i} className="flex justify-between gap-3 py-0.5">
+            <span className="inline-flex min-w-0 items-center gap-1.5 text-tc-muted">
+              <span className="size-2 shrink-0 rounded-full" style={{ background: barColour(i) }} aria-hidden />
+              <span className="truncate">{c.name}</span>
+            </span>
+            <span className="font-mono tabular-nums text-tc-body">{formatMUR(point.perCompany[i] ?? 0)}</span>
+          </div>
+        ))}
+    </div>
+  );
+}
+
+/** Sales over 7 / 30 / 90 days: the period's total, each company's share and VAT, and the
+ *  "Gross sales by day" line — one smooth curve of every company's sales together. */
 export function SalesCard({ companies, sales }: { companies: OvCompany[]; sales: SalesByCompany | null }) {
   const [range, setRange] = useState<Range>("30");
   const n = Number(range);
   const p = useMemo(() => (sales ? periodSummary(sales, n) : null), [sales, n]);
   const several = companies.length > 1;
-  const totals = p ? p.days.map((_, i) => p.perCompanyDaily.reduce((s, c) => s + Math.max(0, c[i]), 0)) : [];
-  const max = Math.max(1, ...totals);
-  const lastIndex = totals.length - 1;
-  const labelAt = new Set(p ? (n === 7 ? p.days.map((_, i) => i) : [0, Math.round(lastIndex / 4), Math.round(lastIndex / 2), Math.round((3 * lastIndex) / 4)]) : []);
+  const points = useMemo(
+    () =>
+      p
+        ? p.days.map((day, d) => {
+            const perCompany = p.perCompanyDaily.map((c) => c[d]);
+            const bands = Object.fromEntries(perCompany.map((v, i) => [`c${i}`, v]));
+            return { day, tick: dayTickLabel(day), total: perCompany.reduce((s, v) => s + v, 0), perCompany, ...bands };
+          })
+        : [],
+    [p],
+  );
+  // One band per company, stacked, in the companies' own colours (first ink, then its accent);
+  // a one-company shop gets the single green gross-sales line.
+  const series = several
+    ? companies.map((c, i) => ({ key: `c${i}`, name: c.name, colour: barColour(i) }))
+    : [{ key: "c0", name: "Gross sales", colour: "var(--color-tc-success)" }];
+  const from = p?.days[0];
+  const to = p?.days[p.days.length - 1];
 
   return (
     <TcCard className="flex flex-col gap-4 px-[22px] py-5" aria-labelledby="tc-sales">
-      <div className="flex flex-wrap items-center gap-x-[18px] gap-y-2">
-        <h2 id="tc-sales" className="text-[14px] font-bold text-tc-ink">
-          Sales
-        </h2>
-        {several &&
-          companies.map((c, i) => (
-            <span key={c.id || i} className="hidden items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.06em] text-tc-muted sm:inline-flex">
-              <span className="size-[7px] rounded-full" style={{ background: barColour(i) }} />
-              {c.name}
-            </span>
-          ))}
+      <div className="flex flex-wrap items-start gap-x-[18px] gap-y-2">
+        <div className="min-w-0">
+          <h2 id="tc-sales" className="text-[14px] font-bold text-tc-ink">
+            Gross sales by day
+          </h2>
+          {from && to && <div className="mt-0.5 text-[12.5px] text-tc-muted">{dayRangeLabel(from, to)}</div>}
+        </div>
         <span className="flex-1" />
         <Segmented label="Sales period" value={range} onChange={setRange} options={[...RANGES]} />
-        <Link href="/reports/sales-journal" className="hidden text-[13px] text-tc-body hover:text-tc-ink md:inline">
-          Open sales journal →
+        <Link
+          href={from && to ? `/sales-journal?from=${from}&to=${to}` : "/sales-journal"}
+          className="inline-flex items-center gap-1 self-center text-[13px] font-semibold text-tc-success hover:underline"
+        >
+          Sales summary
+          <ArrowUpRight size={14} aria-hidden />
         </Link>
       </div>
 
@@ -250,37 +300,26 @@ export function SalesCard({ companies, sales }: { companies: OvCompany[]; sales:
             </dl>
           </div>
 
-          <div className="flex min-w-0 flex-1 flex-col gap-2">
-            <div className={`flex h-[196px] items-end border-b border-tc-line ${n === 90 ? "gap-[2px]" : n === 30 ? "gap-[5px]" : "gap-3"}`} aria-hidden>
-              {p.days.map((day, d) => {
-                const isToday = d === lastIndex;
-                const tip = [`${shortDay(day)}: ${formatMUR(totals[d])}`, ...(several ? companies.map((c, i) => `${c.name} ${formatMUR(p.perCompanyDaily[i][d])}`) : [])].join("\n");
-                return (
-                  <div
-                    key={day}
-                    title={tip}
-                    className={`flex min-w-0 flex-1 flex-col-reverse gap-[2px] ${isToday ? "rounded-[6px] bg-tc-highlight p-[3px]" : ""}`}
-                    style={{ height: totals[d] > 0 ? `${Math.max(2, (totals[d] / max) * 100)}%` : undefined }}
-                  >
-                    {companies.map((c, i) => {
-                      const v = Math.max(0, p.perCompanyDaily[i][d]);
-                      return v > 0 ? <div key={c.id || i} className="min-h-[2px] rounded-[3px]" style={{ flex: v, background: barColour(i) }} /> : null;
-                    })}
-                  </div>
-                );
+          <div className="min-w-0 flex-1">
+            <ChartAutoWidth minWidth={260} height={240}>
+              {grossSalesArea({
+                data: points,
+                series,
+                labelKey: "tick",
+                gradientId: "tc-gross-sales-fill",
+                colours: {
+                  grid: "var(--color-tc-line-2)",
+                  tick: "var(--color-tc-faint)",
+                  cursor: "var(--color-tc-line-2)",
+                  dotFill: "var(--color-tc-card)",
+                },
+                tooltip: <TcSalesTip companies={companies} />,
+                hasSales: points.some((pt) => pt.total !== 0),
+                width: 260,
+                height: 240,
               })}
-            </div>
-            <div className={`flex font-mono text-[10px] uppercase tracking-[0.06em] text-tc-fainter ${n === 90 ? "gap-[2px]" : n === 30 ? "gap-[5px]" : "gap-3"}`} aria-hidden>
-              {p.days.map((day, d) => (
-                <div key={day} className="relative min-w-0 flex-1 whitespace-nowrap">
-                  {d === lastIndex ? (
-                    <span className="absolute right-0 font-bold text-tc-ink">Today</span>
-                  ) : labelAt.has(d) && d < lastIndex - (n === 7 ? 0 : 3) ? (
-                    <span className={n === 7 ? "" : "absolute left-0"}>{shortDay(day)}</span>
-                  ) : null}
-                </div>
-              ))}
-            </div>
+            </ChartAutoWidth>
+            <GrossSalesLegend series={series} className="mt-1 text-tc-muted" />
             <table className="sr-only">
               <caption>Sales per day, rupees incl. VAT</caption>
               <thead>

@@ -13,6 +13,12 @@ import {
   SalesPerformanceChart,
 } from './SalesPerformanceChart';
 import {
+  dayRangeLabel,
+  dayTickLabel,
+  formatAxisRupees,
+  niceSalesDomain,
+} from './gross-sales-chart';
+import {
   buildCustomSalesRangeUpdate,
   SalesPeriodControls,
 } from './SalesPeriodControls';
@@ -70,6 +76,35 @@ describe('resolveSalesAxisDomain', () => {
   );
 });
 
+describe('gross sales chart labels', () => {
+  it('labels days, ranges and y ticks the restopos way', () => {
+    expect(dayTickLabel('2026-11-01')).toBe('Nov 01');
+    expect(dayTickLabel('08:00')).toBe('08:00');
+    expect(dayRangeLabel('2026-11-01', '2026-11-30')).toBe(
+      'Nov 01 2026 - Nov 30 2026',
+    );
+    expect(dayRangeLabel('2026-11-29', '2026-11-29')).toBe('Nov 29 2026');
+    expect(formatAxisRupees(500_000)).toBe('Rs 5,000');
+    expect(formatAxisRupees(1_500_050)).toBe('Rs 15,001');
+    expect(formatAxisRupees(-7_500)).toBe('Rs -75');
+  });
+
+  it('rounds the y axis out to four round steps', () => {
+    expect(niceSalesDomain(0, 17_277_700)).toEqual([0, 20_000_000]);
+    expect(niceSalesDomain(0, 0)).toEqual([0, 100]);
+    expect(niceSalesDomain(-7_500, 0)).toEqual([-8_000, 0]);
+  });
+
+  it('titles a month by day with "Nov 01"-style ticks', () => {
+    const month = resolveSalesPeriod({}, NOW);
+    const html = renderToStaticMarkup(
+      <SalesPerformanceChart data={buildSalesPerformance(month, [invoice])} />,
+    );
+    expect(html).toContain('Gross sales by day');
+    expect(html).toContain('Jul 01 2026 - Jul 13 2026');
+  });
+});
+
 describe('SalesPerformanceChart', () => {
   it('renders the period total and an accessible table with exact MUR values', () => {
     const consoleWarn = vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -79,8 +114,10 @@ describe('SalesPerformanceChart', () => {
       />,
     );
 
-    expect(html).toContain('Sales performance');
+    // "Today" is bucketed by hour, so the title says so.
+    expect(html).toContain('Gross sales by hour');
     expect(html).toContain('Total incl. VAT');
+    expect(html).toContain('href="/sales-journal?from=2026-07-13&amp;to=2026-07-13"');
     expect(html).toContain('Rs 123.45');
     expect(html).toContain(
       'Sales including VAT by period and sales mode',
