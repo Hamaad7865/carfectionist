@@ -983,13 +983,15 @@ class CounterViewModel @Inject constructor(
     fun openAdhoc() { local.value = local.value.copy(adhocOpen = true) }
     fun closeAdhoc() { local.value = local.value.copy(adhocOpen = false) }
 
-    /** A hand-typed line. It always bills under the shop's MAIN company — save_draft stores no
-     *  company for a line without a product, so the database files it there; a non-VAT service
-     *  is sold from the catalogue (a product "Sold by" that company), never typed in. */
-    fun addAdhoc(name: String, priceCents: Long) {
+    /** A hand-typed line, billed by [companyId] ("Billed by") on a shop with several — null
+     *  leaves it where it always went (the draft's company, else the main one). A line at a
+     *  company that is not VAT-registered carries no VAT, as the database stamps it. */
+    fun addAdhoc(name: String, priceCents: Long, companyId: String? = null) {
         if (name.isBlank() || priceCents <= 0) { closeAdhoc(); return }
         viewModelScope.launch {
-            val vat = catalog.vatDefault()
+            val companies = local.value.companies
+            val company = companyId?.takeIf { id -> companies.size > 1 && companies.any { it.id == id } }
+            val vat = mu.carfection.pos.feature.quote.typedLineVat(companies, company, catalog.vatDefault())
             // When the shop quotes gross, staff type what the customer pays — and that EXACT
             // figure is the price. It used to be squashed to a 2dp net (1000 → 869.57) and
             // re-grossed a cent off (→ 1000.01, reported from the shop floor); now the line
@@ -1000,6 +1002,7 @@ class CounterViewModel @Inject constructor(
                 id = CartLine.ADHOC_PREFIX + UUID.randomUUID(),
                 name = name.trim(), kind = "adhoc", sellingPriceCents = priceCents,
                 vatRatePct = vat, barcode = null, isStocked = false, category = null, lowStockThreshold = null,
+                legalEntityId = company,
             )
             local.value = local.value.copy(adhocOpen = false)
             mutateCart { cart -> cart + cartLineOf(p, 1.0, priceInclusive = inclusive) }

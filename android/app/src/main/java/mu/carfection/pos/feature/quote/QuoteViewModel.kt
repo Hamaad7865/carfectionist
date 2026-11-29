@@ -126,6 +126,12 @@ data class QuoteLine(
      * the document header already says which car it is.
      */
     val vehicleId: String? = null,
+    /**
+     * A hand-typed line's company ("Billed by"), on a shop with several. Null on a catalogue
+     * line — it follows its product — and on a one-company shop. Carried like everything else:
+     * save_draft re-inserts every line, and a line sent without it falls back to the draft's.
+     */
+    val companyId: String? = null,
 ) {
     val unitCents: Long get() {
         val typed = (parseMoneyToCents(priceText) ?: 0L).coerceAtLeast(0)
@@ -198,6 +204,7 @@ fun storedLine(
         richJson = l.descriptionRichtext,
         vehicleId = l.vehicleId,
         unitLabel = l.unitLabel.orEmpty(),
+        companyId = if (l.productId == null) l.legalEntityId else null,
     )
 }
 
@@ -222,6 +229,8 @@ fun quoteLineJson(l: QuoteLine, sortOrder: Int): JsonObject = buildJsonObject {
     // Which car the charge is for. Carried, never invented: save_draft re-inserts every
     // line, so omitting this would strip the grouping off a quote on its next save.
     if (l.vehicleId != null) put("vehicle_id", l.vehicleId) else put("vehicle_id", JsonNull)
+    // A typed line's company, as picked. A catalogue line never sends one: it follows its product.
+    if (l.productId == null && l.companyId != null) put("legal_entity_id", l.companyId)
 }
 
 /** A car on the quotation — the heading its charges sit under. */
@@ -1385,14 +1394,15 @@ class QuoteViewModel @Inject constructor(
     fun closeAdhoc() = _s.update { it.copy(adhocOpen = false) }
     /** [isService] is asked for every time: work on a car sends the accepted quote to the
      *  board, goods over the counter do not, and a typed-in line has no product to ask. */
-    fun addAdhoc(name: String, priceCents: Long, vatRate: Double = 15.0, isService: Boolean = true) = _s.update { st ->
+    fun addAdhoc(name: String, priceCents: Long, vatRate: Double = 15.0, isService: Boolean = true, companyId: String? = null) = _s.update { st ->
         if (!editable(st)) return@update st.copy(adhocOpen = false)
         if (name.isBlank() || priceCents <= 0) st.copy(adhocOpen = false)
         // priceCents is what was TYPED — already the shelf price when the shop quotes gross.
         else st.copy(
             adhocOpen = false,
             lines = st.lines + QuoteLine(
-                null, name.trim(), centsToPlainText(priceCents), vatRate,
+                null, name.trim(), centsToPlainText(priceCents), typedLineVat(st.companies, companyId, vatRate),
+                companyId = companyId,
                 priceIsGross = st.pricesInclVat, lineKind = if (isService) "service" else "product",
                 discountPolicy = policyOf(null, if (isService) "service" else "product", st.policyDefaults),
                 carwashPct = st.carwashPct, policyDefaults = st.policyDefaults,
@@ -1540,7 +1550,7 @@ class QuoteViewModel @Inject constructor(
 
     /** The company that sells line [i] — what the database will stamp on it when it is saved. */
     fun lineCompany(s: QuoteState, i: Int): String? =
-        s.lines.getOrNull(i)?.let { lineCompanyId(it.productId, s.productCompany, s.companies, s.docCompanyId) }
+        s.lines.getOrNull(i)?.let { lineCompanyId(it.productId, s.productCompany, s.companies, s.docCompanyId, own = it.companyId) }
 
     /**
      * The quotes this one goes out as, one per company, with each one's own totals. Empty at a
@@ -2626,12 +2636,13 @@ class QuoteViewModel @Inject constructor(
         )
     }
 
-    fun addAdhocToBill(name: String, priceCents: Long, vatRate: Double = 15.0, isService: Boolean = false) = _s.update { st ->
+    fun addAdhocToBill(name: String, priceCents: Long, vatRate: Double = 15.0, isService: Boolean = false, companyId: String? = null) = _s.update { st ->
         if (!st.billOpen || name.isBlank() || priceCents <= 0) st.copy(adhocOpen = false)
         else st.copy(
             adhocOpen = false,
             billLines = st.billLines + QuoteLine(
-                null, name.trim(), centsToPlainText(priceCents), vatRate,
+                null, name.trim(), centsToPlainText(priceCents), typedLineVat(st.companies, companyId, vatRate),
+                companyId = companyId,
                 priceIsGross = st.pricesInclVat, lineKind = if (isService) "service" else "product",
                 discountPolicy = policyOf(null, if (isService) "service" else "product", st.policyDefaults),
                 carwashPct = st.carwashPct, policyDefaults = st.policyDefaults,
@@ -2708,7 +2719,7 @@ class QuoteViewModel @Inject constructor(
     private fun splitBillTotals(s: QuoteState): DocDiscountTotals =
         visitBillTotals(
             s.billLines.map { it.toDocLineIn() },
-            { i -> lineCompanyId(s.billLines[i].productId, s.productCompany, s.companies) },
+            { i -> lineCompanyId(s.billLines[i].productId, s.productCompany, s.companies, own = s.billLines[i].companyId) },
             s.companies, s.billCompanyDiscounts,
         )
 

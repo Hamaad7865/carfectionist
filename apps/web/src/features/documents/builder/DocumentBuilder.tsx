@@ -168,6 +168,9 @@ export function DocumentBuilder({
   // Work or goods — asked every time a line is typed by hand, because nothing else can
   // say what it is, and the answer decides whether an accepted quote raises a job.
   const [adKind, setAdKind] = useState<"service" | "product">("service");
+  // "Billed by" for the next typed line, on a shop with several companies; "" = where a typed
+  // line goes by default (the draft's company, else the main one).
+  const [adCompany, setAdCompany] = useState("");
   const [zoom, setZoom] = useState(1);
   const [fitMode, setFitMode] = useState(true);
   const [issueKey] = useState(() => crypto.randomUUID()); // idempotent Issue (per document mount)
@@ -275,7 +278,8 @@ export function DocumentBuilder({
   // A hand-typed line goes to the draft's stored company (lines_stamp_entity), which the last save returned.
   const docCompanyId = state.docCompanyId ?? null;
   const companyOf = useCallback(
-    (productId: string | null) => lineCompanyId(productId, productCompany, ctx.companies, docCompanyId),
+    (l: { productId: string | null; companyId?: string | null }) =>
+      lineCompanyId(l.productId, productCompany, ctx.companies, docCompanyId, l.companyId ?? null),
     [productCompany, ctx.companies, docCompanyId],
   );
   const companyIndex = useMemo(() => new Map(orderCompanies(ctx.companies).map((c, i) => [c.id, i] as const)), [ctx.companies]);
@@ -327,7 +331,7 @@ export function DocumentBuilder({
       dispatch({ type: "saveStart" });
       // A draft spanning two companies cannot carry one bill discount (split_by_company refuses
       // it) — each company's own discount rides in template_overrides instead.
-      const spanning = multiCompany && s.status === "draft" && new Set(s.lines.map((l) => companyOf(l.productId))).size > 1;
+      const spanning = multiCompany && s.status === "draft" && new Set(s.lines.map((l) => companyOf(l))).size > 1;
       const companyDiscounts = s.companyDiscounts && Object.keys(s.companyDiscounts).length > 0 ? { companyDiscounts: s.companyDiscounts } : {};
       const payload: SaveDraftInput = {
         doc: { id: serverRef.current.docId, docType: s.docType, customerId: s.customerId, templateOverrides: { ...s.sectionConfig, customFields: s.customFields, ...companyDiscounts } as Record<string, unknown>, comment: s.comment, discountKind: spanning ? null : s.docDiscountKind, discountValue: spanning ? 0 : s.docDiscountValue, discountReason: s.docDiscountReason },
@@ -411,14 +415,14 @@ export function DocumentBuilder({
   // policy rides beside the fields computeTotals already wanted.
   // A non-VAT company's line carries no VAT whatever it says (lines_stamp_entity forces 0) — so a
   // hand-typed line on its quote must not show 15% on screen that the database will not store.
-  const vatFreeLine = (productId: string | null) => multiCompany && companyById.get(companyOf(productId) ?? "")?.vatRegistered === false;
+  const vatFreeLine = (l: { productId: string | null; companyId?: string | null }) => multiCompany && companyById.get(companyOf(l) ?? "")?.vatRegistered === false;
   const lineInputs = state.lines.map((l) => ({
     qty: l.qty,
     unitCents: l.unitCents,
     discountPct: l.discountPct,
     discountKind: l.discountKind,
     discountAmountCents: l.discountAmountCents,
-    vatRatePct: vatFreeLine(l.productId) ? 0 : l.vatRatePct,
+    vatRatePct: vatFreeLine(l) ? 0 : l.vatRatePct,
     policy: l.discountPolicy,
     priceInclusive: l.priceInclusive,
   }));
@@ -431,7 +435,7 @@ export function DocumentBuilder({
           qty: l.qty, unitCents: l.unitCents, discountPct: l.discountPct, discountKind: l.discountKind,
           discountAmountCents: l.discountAmountCents, vatRatePct: l.vatRatePct, policy: l.discountPolicy, priceInclusive: l.priceInclusive,
         })),
-        (l) => companyOf(l.productId),
+        (l) => companyOf(l),
         ctx.companies,
         state.companyDiscounts ?? {},
       ).map((p, i) => {
@@ -478,7 +482,7 @@ export function DocumentBuilder({
     const shown: BuilderState = co
       ? {
           ...state,
-          lines: state.lines.filter((l) => companyOf(l.productId) === co.id).map((l) => (co.vatRegistered ? l : { ...l, vatRatePct: 0 })),
+          lines: state.lines.filter((l) => companyOf(l) === co.id).map((l) => (co.vatRegistered ? l : { ...l, vatRatePct: 0 })),
           ...(spanning ? { docDiscountKind: cd?.kind ?? null, docDiscountValue: cd?.value ?? 0 } : {}),
         }
       : state;
@@ -580,7 +584,7 @@ export function DocumentBuilder({
     // A new line lands in the open car section (products included — each stays its
     // own line, attributed to the car it was added for; the "No car" tab is the
     // counter-goods bucket that prints unheaded at the end).
-    dispatch({ type: "addLine", line: { key: newKey(), productId: null, vehicleId: state.activeCarId, title: adName.trim(), description: "", rich: null, unitLabel: "", qty: 1, unitCents: typed, priceInclusive: ctx.pricesInclVat, discountPct: 0, discountKind: "percent", discountAmountCents: 0, discountPolicy: policyOf(null, adKind, ctx.posRules.policyDefaults), vatRatePct: 15, lineKind: adKind } });
+    dispatch({ type: "addLine", line: { key: newKey(), productId: null, vehicleId: state.activeCarId, title: adName.trim(), description: "", rich: null, unitLabel: "", qty: 1, unitCents: typed, priceInclusive: ctx.pricesInclVat, discountPct: 0, discountKind: "percent", discountAmountCents: 0, discountPolicy: policyOf(null, adKind, ctx.posRules.policyDefaults), vatRatePct: 15, lineKind: adKind, companyId: multiCompany ? (adCompany || companyOf({ productId: null })) : null } });
     setAdName("");
     setAdPrice("");
     setAdKind("service");
@@ -1078,6 +1082,19 @@ export function DocumentBuilder({
                       </button>
                     ))}
                   </div>
+                  {multiCompany && (
+                    <select
+                      value={adCompany || companyOf({ productId: null }) || ""}
+                      onChange={(e) => setAdCompany(e.target.value)}
+                      title="Which company bills this line"
+                      aria-label="Billed by"
+                      className="h-[42px] max-w-[200px] truncate rounded-[9px] border border-line-2 bg-card px-2.5 text-[12.5px] font-semibold text-body outline-none focus:border-brand"
+                    >
+                      {orderCompanies(ctx.companies).map((c) => (
+                        <option key={c.id} value={c.id}>Billed by {c.name}{c.vatRegistered ? "" : " (no VAT)"}</option>
+                      ))}
+                    </select>
+                  )}
                   <button onClick={addAdhoc} className="inline-flex h-[42px] items-center justify-center rounded-[9px] bg-band px-4 text-[13px] font-bold text-body">Add</button>
                 </div>
               </>
@@ -1171,7 +1188,23 @@ export function DocumentBuilder({
                         <div className="truncate text-[13px] font-semibold text-ink">{l.title || "—"}</div>
                         {l.productId === null && <span className="text-[8.5px] font-bold tracking-[0.1em] text-[#6a55d6]">AD-HOC</span>}
                         {multiCompany && (() => {
-                          const co = companyById.get(companyOf(l.productId) ?? "");
+                          const co = companyById.get(companyOf(l) ?? "");
+                          // A typed line is billed by whichever company was picked — switchable here.
+                          if (l.productId === null && !readOnly) {
+                            return (
+                              <select
+                                value={co?.id ?? ""}
+                                onChange={(e) => dispatch({ type: "patchLine", key: l.key, patch: { companyId: e.target.value || null } })}
+                                title="Which company bills this line"
+                                aria-label={`Company billing ${l.title || "line"}`}
+                                className="mt-1 h-7 max-w-[170px] truncate rounded-[7px] border border-line-2 bg-sub px-1.5 text-[11px] font-semibold text-body outline-none focus:border-brand"
+                              >
+                                {orderCompanies(ctx.companies).map((c) => (
+                                  <option key={c.id} value={c.id}>{c.name}{c.vatRegistered ? "" : " · no VAT"}</option>
+                                ))}
+                              </select>
+                            );
+                          }
                           return co ? (
                             <div className="mt-1 max-w-[150px] overflow-hidden">
                               <CompanyChip name={co.name} index={companyIndex.get(co.id) ?? 0} />
@@ -1200,7 +1233,7 @@ export function DocumentBuilder({
                       {(() => {
                         // A company that is not VAT-registered charges none on any line — the
                         // database forces the rate to 0, so the toggle would only mislead.
-                        const co = multiCompany ? companyById.get(companyOf(l.productId) ?? "") : undefined;
+                        const co = multiCompany ? companyById.get(companyOf(l) ?? "") : undefined;
                         if (co && !co.vatRegistered) {
                           return (
                             <span title={`${co.name} is not VAT registered`} className="flex h-7 shrink-0 items-center whitespace-nowrap rounded-[7px] bg-shade/[0.06] px-2.5 text-[10.5px] font-bold text-faint">
@@ -1493,7 +1526,7 @@ export function DocumentBuilder({
             {discountShown > 0 && (
               <div className="flex justify-between py-1 text-amber-ink"><span>Discount</span><span className="num">−{formatMUR(discountShown)}</span></div>
             )}
-            {multiCompany && state.lines.length > 0 && state.lines.every((l) => vatFreeLine(l.productId)) ? (
+            {multiCompany && state.lines.length > 0 && state.lines.every((l) => vatFreeLine(l)) ? (
               <div className="flex justify-between py-1 text-muted"><span>VAT</span><span className="text-[12px] font-bold text-body">VAT exempt</span></div>
             ) : (
               <div className="flex justify-between py-1 text-muted"><span>VAT (15%)</span><span className="num text-ink">{formatMUR(totals.vatCents)}</span></div>

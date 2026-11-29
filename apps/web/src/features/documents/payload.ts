@@ -41,6 +41,9 @@ export const draftLineSchema = z.object({
   // document_lines.price_includes_vat (20260812000020): unitCents IS the typed
   // VAT-inclusive figure and the DB extracts the VAT — a typed 1000 stays 1000.00.
   priceInclusive: z.boolean().optional(),
+  // A hand-typed line's company ("Billed by") on a shop with several. Carried like vehicleId:
+  // save_draft re-inserts every line, and one sent without it falls back to the draft's company.
+  companyId: z.string().uuid().nullable().optional(),
 });
 
 export const draftDocSchema = z.object({
@@ -118,6 +121,8 @@ export function toRpcLines(lines: SaveDraftInput["lines"]): RpcDraftLine[] {
       // Only a hand-typed line states one — null hands the question to the product.
       line_kind: l.productId ? null : l.lineKind ?? null,
       price_includes_vat: l.priceInclusive ?? false,
+      // Only a typed line names its company; a catalogue line follows its product.
+      ...(!l.productId && l.companyId ? { legal_entity_id: l.companyId } : {}),
     };
   });
 }

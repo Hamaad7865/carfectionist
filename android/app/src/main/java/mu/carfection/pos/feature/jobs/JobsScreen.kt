@@ -220,6 +220,7 @@ private fun InvoiceDialog(s: JobsState, vm: JobsViewModel) {
             SectionLabel(mu.carfection.pos.feature.jobs.invoiceAmountSectionLabel(s.pricesInclVat))
             FilledInput(value = s.invoiceAmountText, onValueChange = vm::setInvoiceAmount, placeholder = "0.00", modifier = Modifier.fillMaxWidth(), bg = Inset)
             Text(mu.carfection.pos.feature.jobs.invoiceAmountHint(s.pricesInclVat), fontFamily = Barlow, fontWeight = FontWeight.Medium, fontSize = 11.5.sp, color = TextMuted)
+            mu.carfection.pos.ui.CompanyPicker(s.companies, s.invoiceCompanyId, onSelect = vm::setInvoiceCompany)
             Row(Modifier.padding(top = 3.dp), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                 Box(Modifier.weight(1f).height(52.dp).border(1.dp, Color(0x2E101A24), RoundedCornerShape(13.dp)).clickable { vm.closeInvoice() }, contentAlignment = Alignment.Center) {
                     Text("Cancel", fontFamily = Barlow, fontWeight = FontWeight.SemiBold, fontSize = 14.5.sp, color = TextSecondary)

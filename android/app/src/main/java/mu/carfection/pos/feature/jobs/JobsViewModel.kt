@@ -227,6 +227,8 @@ data class JobsState(
     val invoiceOpen: Boolean = false,
     val invoiceService: String = "",
     val invoiceAmountText: String = "",
+    /** Which company bills the typed amount ("Billed by") — null on a one-company shop. */
+    val invoiceCompanyId: String? = null,
     val invoiceBusy: Boolean = false,
     // raising the agreed-deposit bill from the job card
     val depositBusy: Boolean = false,
@@ -389,12 +391,18 @@ class JobsViewModel @Inject constructor(
             _s.update { it.copy(goBillQuote = quoteId) }
             return
         }
-        _s.update { it.copy(invoiceOpen = true, invoiceService = j.notes?.ifBlank { null } ?: "Detailing service", invoiceAmountText = "") }
+        _s.update {
+            it.copy(
+                invoiceOpen = true, invoiceService = j.notes?.ifBlank { null } ?: "Detailing service", invoiceAmountText = "",
+                invoiceCompanyId = mu.carfection.pos.feature.quote.typedLineStartCompany(it.companies),
+            )
+        }
     }
     fun closeInvoice() = _s.update { it.copy(invoiceOpen = false) }
     /** The shell has navigated; stop asking. */
     fun clearGoBill() = _s.update { it.copy(goBillQuote = null) }
     fun setInvoiceService(t: String) = _s.update { it.copy(invoiceService = t) }
+    fun setInvoiceCompany(id: String) = _s.update { it.copy(invoiceCompanyId = id) }
     fun setInvoiceAmount(t: String) = _s.update { it.copy(invoiceAmountText = t.filter { c -> c.isDigit() || c == '.' }) }
 
     fun issueInvoice() {
@@ -422,7 +430,10 @@ class JobsViewModel @Inject constructor(
                     // the thin copy used to omit discount_kind/discount_amount/
                     // price_includes_vat and hardcoded vat_rate 15, so it diverged
                     // the moment the shop's VAT moved or the till quoted gross.
-                    val vat = catalog.vatDefault()
+                    // The company the cashier picked bills it — an alignment can be the service
+                    // company's, with no VAT, instead of always the main (VAT) one.
+                    val company = s.invoiceCompanyId?.takeIf { id -> s.companies.size > 1 && s.companies.any { it.id == id } }
+                    val vat = mu.carfection.pos.feature.quote.typedLineVat(s.companies, company, catalog.vatDefault())
                     // A typed amount is what the customer pays on a gross-quoting
                     // shop — store it as typed and let the ledger extract the VAT
                     // (price_includes_vat), same rule as the counter's ad-hoc lines.
@@ -437,6 +448,7 @@ class JobsViewModel @Inject constructor(
                             put("vat_rate", vat); put("sort_order", 0)
                             put("price_includes_vat", inclusive)
                             put("line_kind", JsonNull); put("vehicle_id", JsonNull)
+                            if (company != null) put("legal_entity_id", company)
                         })
                     }
                     api.saveDraft(doc, lines)

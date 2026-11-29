@@ -99,7 +99,7 @@ fun intakeTotals(lines: List<QuoteLine>, products: List<ProductEntity>, companie
     val productCompany = products.associate { it.id to it.legalEntityId }
     return computeDocTotals(
         lines.map { l ->
-            val company = lineCompanyId(l.productId, productCompany, companies)?.let { id -> companies.firstOrNull { it.id == id } }
+            val company = lineCompanyId(l.productId, productCompany, companies, own = l.companyId)?.let { id -> companies.firstOrNull { it.id == id } }
             DocLineIn(
                 qty = l.qty.toDouble(), unitCents = l.unitCents, discountKind = "percent", discountPct = 0.0,
                 discountAmtInclCents = 0L,

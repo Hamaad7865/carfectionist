@@ -199,7 +199,7 @@ data class JobRow(val id: String)
  */
 const val QUOTE_LINE_COLUMNS: String =
     "product_id, vehicle_id, title, description, description_richtext, unit_label, " +
-        "qty, unit_price, discount_pct, discount_kind, discount_amount, vat_rate, line_kind, price_includes_vat"
+        "qty, unit_price, discount_pct, discount_kind, discount_amount, vat_rate, line_kind, price_includes_vat, legal_entity_id"
 
 @Serializable
 data class QuoteLineDto(
@@ -224,6 +224,8 @@ data class QuoteLineDto(
     @SerialName("price_includes_vat") val priceIncludesVat: Boolean = false,
     /** Stated on a typed-in line; null on a catalogue line, where products.kind answers. */
     @SerialName("line_kind") val lineKind: String? = null,
+    /** The company the line is billed by (app.lines_stamp_entity). */
+    @SerialName("legal_entity_id") val legalEntityId: String? = null,
 )
 
 @Serializable

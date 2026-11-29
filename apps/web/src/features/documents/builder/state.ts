@@ -44,6 +44,9 @@ export interface BuilderLine {  key: string;
    *  1000.00. Set when a price is typed under gross pricing; loaded lines carry what
    *  the row stored. */
   priceInclusive: boolean;
+  /** A hand-typed line's company ("Billed by") on a shop with several. Absent/null on a
+   *  catalogue line (it follows its product) and on a one-company shop. */
+  companyId?: string | null;
 }
 
 export interface BuilderState {
@@ -146,6 +149,7 @@ export function toSaveDraftLines(lines: BuilderLine[]) {
     vatRatePct: l.vatRatePct,
     lineKind: l.lineKind,
     priceInclusive: l.priceInclusive,
+    companyId: l.productId ? null : l.companyId ?? null,
   }));
 }
 

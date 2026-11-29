@@ -27,6 +27,8 @@ export interface RpcDraftLine {
   sort_order: number;
   line_kind: "service" | "product" | null; // stated on an ad-hoc line; null defers to products.kind
   price_includes_vat: boolean; // unit_price IS the typed gross; the DB extracts the VAT (20260812000020)
+  /** A hand-typed line's company, as picked (20261130000010). Ignored on a catalogue line. */
+  legal_entity_id?: string | null;
 }
 
 export interface RpcDraftDoc {

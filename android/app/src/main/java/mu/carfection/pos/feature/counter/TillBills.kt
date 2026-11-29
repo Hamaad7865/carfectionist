@@ -67,8 +67,12 @@ fun companyName(c: CompanyDto): String = c.tradingName?.trim()?.takeIf { it.isNo
  * company; the quote screen follows the same rule (feature/quote/CompanySplit.lineCompanyId).
  */
 fun companyIdOf(line: CartLine, companies: List<CompanyDto>, draftCompanyId: String? = null): String? =
-    if (line.isAdhoc && draftCompanyId != null && companies.any { it.id == draftCompanyId }) draftCompanyId
-    else companyIdOfProduct(line.product.legalEntityId, companies)
+    when {
+        // A typed line billed by the company the cashier picked ("Billed by") — stored with it.
+        line.isAdhoc && line.product.legalEntityId != null && companies.any { it.id == line.product.legalEntityId } -> line.product.legalEntityId
+        line.isAdhoc && draftCompanyId != null && companies.any { it.id == draftCompanyId } -> draftCompanyId
+        else -> companyIdOfProduct(line.product.legalEntityId, companies)
+    }
 
 /** The same rule from a product's own company (null: an ad-hoc line or a product of the main one). */
 fun companyIdOfProduct(productCompanyId: String?, companies: List<CompanyDto>): String? {

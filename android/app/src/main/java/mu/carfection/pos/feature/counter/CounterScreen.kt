@@ -469,7 +469,7 @@ fun CounterScreen(
     // stay here too for the ticket-panel route, which reaches them with no pad open.
     if (!s.padOpen && s.reasonDialogOpen) DiscountReasonDialog(s, viewModel)
     if (!s.padOpen && s.pointsPickerOpen) PointsPickerDialog(s, viewModel)
-    if (s.adhocOpen) { if (TYRE_TILL) TyreCustomLineDialog(s, viewModel) else AdhocDialog(viewModel, s.pricesInclVat) }
+    if (s.adhocOpen) { if (TYRE_TILL) TyreCustomLineDialog(s, viewModel) else AdhocDialog(viewModel, s.pricesInclVat, s.companies) }
     s.oversell?.let { o ->
         val oh = s.onHand[o.product.id] ?: 0
         Dialog(onDismissRequest = viewModel::dismissOversell) {
@@ -631,9 +631,11 @@ private fun Modifier.dashedBorder(color: Color, radius: Dp, stroke: Dp = 1.5.dp)
 
 /** Type a one-off line: description + VAT-exclusive unit price (saves with product_id = null). */
 @Composable
-private fun AdhocDialog(vm: CounterViewModel, inclVat: Boolean) {
+private fun AdhocDialog(vm: CounterViewModel, inclVat: Boolean, companies: List<mu.carfection.pos.core.network.CompanyDto>) {
     var name by remember { mutableStateOf("") }
     var price by remember { mutableStateOf("") }
+    // "Billed by", on a shop with several companies only (draws nothing on one).
+    var companyId by remember { mutableStateOf(mu.carfection.pos.feature.quote.typedLineStartCompany(companies)) }
     val cents = parseMoneyToCents(price)
     val ok = name.isNotBlank() && cents != null && cents > 0
     Dialog(onDismissRequest = vm::closeAdhoc) {
@@ -647,13 +649,14 @@ private fun AdhocDialog(vm: CounterViewModel, inclVat: Boolean) {
             FilledInput(value = name, onValueChange = { name = it }, placeholder = "e.g. Headlight restoration", modifier = Modifier.fillMaxWidth(), bg = Inset)
             Text(if (inclVat) "UNIT PRICE (Rs, incl. VAT)" else "UNIT PRICE (Rs, excl. VAT)", color = TextMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
             FilledInput(value = price, onValueChange = { p -> price = p.filter { it.isDigit() || it == '.' } }, placeholder = "0.00", modifier = Modifier.fillMaxWidth(), bg = Inset)
+            mu.carfection.pos.ui.CompanyPicker(companies, companyId, onSelect = { companyId = it })
             Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                 Box(
                     Modifier.weight(1f).height(52.dp).border(1.dp, Hairline, RoundedCornerShape(13.dp)).clickable { vm.closeAdhoc() },
                     contentAlignment = Alignment.Center,
                 ) { Text("Cancel", fontFamily = Barlow, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = TextSecondary) }
                 Box(
-                    Modifier.weight(1.4f).height(52.dp).background(if (ok) Accent else InsetAlt, RoundedCornerShape(13.dp)).clickable(enabled = ok) { vm.addAdhoc(name, cents ?: 0) },
+                    Modifier.weight(1.4f).height(52.dp).background(if (ok) Accent else InsetAlt, RoundedCornerShape(13.dp)).clickable(enabled = ok) { vm.addAdhoc(name, cents ?: 0, companyId) },
                     contentAlignment = Alignment.Center,
                 ) { Text("Add line", fontFamily = Barlow, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = if (ok) AccentInk else TextMuted) }
             }

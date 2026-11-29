@@ -268,6 +268,9 @@ private fun AdhocDialog(s: QuoteState, vm: QuoteViewModel, inclVat: Boolean) {
     // are labour. On a BILL it defaults to goods: that box is open because the customer
     // picked something off a shelf.
     var isService by remember { mutableStateOf(!s.billOpen) }
+    // Which company bills it, on a shop with several — a typed alignment can be the service
+    // company's (no VAT) instead of always landing on the main one.
+    var companyId by remember { mutableStateOf(typedLineStartCompany(s.companies, if (s.billOpen) null else s.docCompanyId)) }
     val cents = parseMoneyToCents(price)
     Dialog(onDismissRequest = vm::closeAdhoc) {
         Column(Modifier.width(440.dp).card().padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -301,10 +304,11 @@ private fun AdhocDialog(s: QuoteState, vm: QuoteViewModel, inclVat: Boolean) {
                 else "Goods only — accepting will not raise a job unless something else on the quote is work.",
                 fontFamily = Barlow, fontWeight = FontWeight.Medium, fontSize = 11.5.sp, color = TextMuted,
             )
+            mu.carfection.pos.ui.CompanyPicker(s.companies, companyId, onSelect = { companyId = it })
 
             Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                 OutlineBtn("Cancel", Modifier.weight(1f), 52) { vm.closeAdhoc() }
-                Box(Modifier.weight(1.4f).height(52.dp).background(if (name.isNotBlank() && cents != null && cents > 0) Accent else InsetAlt, RoundedCornerShape(13.dp)).clickable(enabled = name.isNotBlank() && cents != null && cents > 0) { if (s.billOpen) vm.addAdhocToBill(name, cents ?: 0, isService = isService) else vm.addAdhoc(name, cents ?: 0, isService = isService) }, contentAlignment = Alignment.Center) {
+                Box(Modifier.weight(1.4f).height(52.dp).background(if (name.isNotBlank() && cents != null && cents > 0) Accent else InsetAlt, RoundedCornerShape(13.dp)).clickable(enabled = name.isNotBlank() && cents != null && cents > 0) { if (s.billOpen) vm.addAdhocToBill(name, cents ?: 0, isService = isService, companyId = companyId) else vm.addAdhoc(name, cents ?: 0, isService = isService, companyId = companyId) }, contentAlignment = Alignment.Center) {
                     Text("Add line", fontFamily = Barlow, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = if (name.isNotBlank() && cents != null && cents > 0) AccentInk else TextMuted)
                 }
             }

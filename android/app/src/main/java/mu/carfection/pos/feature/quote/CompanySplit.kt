@@ -37,12 +37,33 @@ fun lineCompanyId(
     productCompany: Map<String, String?>,
     companies: List<CompanyDto>,
     draftCompanyId: String? = null,
+    /** A hand-typed line's own company, as the cashier picked it ("Billed by"). */
+    own: String? = null,
 ): String? {
     val fallback = defaultCompanyId(companies)
-    if (productId == null) return draftCompanyId?.takeIf { id -> companies.any { it.id == id } } ?: fallback
+    if (productId == null) {
+        return own?.takeIf { id -> companies.any { it.id == id } }
+            ?: draftCompanyId?.takeIf { id -> companies.any { it.id == id } } ?: fallback
+    }
     val own = productCompany[productId]
     return own?.takeIf { id -> companies.any { it.id == id } } ?: fallback
 }
+
+/**
+ * The company a hand-typed line's "Billed by" starts on: the draft's own (when it is one of the
+ * shop's), else the main one — where the line went before it could be chosen. Null on a
+ * one-company shop: nothing is sent and the database files the line exactly as it always has.
+ */
+fun typedLineStartCompany(companies: List<CompanyDto>, draftCompanyId: String? = null): String? {
+    if (companies.size < 2) return null
+    return draftCompanyId?.takeIf { id -> companies.any { it.id == id } }
+        ?: defaultCompanyId(companies) ?: companies.minWithOrNull(compareBy({ it.sortOrder }, { it.id }))?.id
+}
+
+/** The VAT a typed line carries at [companyId]: none at a company that is not VAT-registered
+ *  (app.lines_stamp_entity forces 0 there too — this keeps the screen's figure on it). */
+fun typedLineVat(companies: List<CompanyDto>, companyId: String?, vatDefault: Double): Double =
+    if (companies.firstOrNull { it.id == companyId }?.vatRegistered == false) 0.0 else vatDefault
 
 /** One company's own discount on its quote: percent 0..100, or cents off the VAT-inclusive total. */
 data class CompanyDiscount(val kind: String, val value: Double)

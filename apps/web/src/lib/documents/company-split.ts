@@ -60,11 +60,16 @@ export function lineCompanyId(
   productCompany: ReadonlyMap<string, string | null>,
   companies: Pick<SplitCompany, "id" | "isDefault">[],
   draftCompanyId: string | null = null,
+  /** A hand-typed line's own company, as picked under "Billed by" (save_draft stores it). */
+  own: string | null = null,
 ): string | null {
   const fallback = defaultCompanyId(companies);
-  if (!productId) return draftCompanyId && companies.some((c) => c.id === draftCompanyId) ? draftCompanyId : fallback;
-  const own = productCompany.get(productId) ?? null;
-  return own && companies.some((c) => c.id === own) ? own : fallback;
+  if (!productId) {
+    if (own && companies.some((c) => c.id === own)) return own;
+    return draftCompanyId && companies.some((c) => c.id === draftCompanyId) ? draftCompanyId : fallback;
+  }
+  const sells = productCompany.get(productId) ?? null;
+  return sells && companies.some((c) => c.id === sells) ? sells : fallback;
 }
 
 /**

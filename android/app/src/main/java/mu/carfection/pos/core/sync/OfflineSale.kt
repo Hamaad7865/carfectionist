@@ -109,6 +109,9 @@ data class OfflineSaleLine(
     // Defaults false so rows captured before this field existed replay exactly as
     // they always did (net + VAT) rather than failing to decode.
     val priceInclusive: Boolean = false,
+    // A typed line's company ("Billed by"). Defaults null so rows captured before it existed
+    // decode and replay exactly as they did (the line goes to the draft's company).
+    val legalEntityId: String? = null,
 )
 
 /** One tender against the sale — the split table, or a single method. */
