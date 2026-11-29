@@ -129,6 +129,38 @@ fun deliveredOutstandingCents(totalIncl: Double, amountPaid: Double): Long =
     (rupeesToCents(totalIncl) - rupeesToCents(amountPaid)).coerceAtLeast(0)
 
 /**
+ * A job's issued bills, in the shop's company order (sort_order, then id; an unknown company
+ * last). One on a one-company shop; a split visit's job carries ONE PER COMPANY — the tyre
+ * company's and the services company's invoice of the same visit — and the card has to treat
+ * them as the visit's bill, never just whichever the embed listed first. Drafts are not bills
+ * yet and voids are history.
+ */
+fun jobBills(invoices: List<FlowInvoiceRefDto>, companies: List<mu.carfection.pos.core.network.CompanyDto>): List<FlowInvoiceRefDto> {
+    val rank = companies.associate { it.id to it.sortOrder }
+    return invoices.filter { it.docType == "invoice" && it.status != "void" && it.status != "draft" }
+        .sortedWith(compareBy({ rank[it.legalEntityId] ?: Int.MAX_VALUE }, { it.legalEntityId ?: "" }, { it.number ?: "" }))
+}
+
+/** What a job still owes across ALL its open bills, and the bill the Checkout pad opens on. */
+data class JobOwing(val openOn: FlowInvoiceRefDto, val outstandingCents: Long)
+
+/**
+ * The job's balance, every company's bill included. The card's "Collect balance" used to latch
+ * the FIRST open bill's balance only: on a split visit the pad (which loads the visit's other
+ * bill and owes their sum) then read that as a part payment and spread it over both bills,
+ * leaving the visit half-owed — and when the first bill listed was the paid one, the button
+ * never showed at all. Null when nothing is owed. Drafts count (a ready job's bill still is one).
+ */
+fun jobOwing(invoices: List<FlowInvoiceRefDto>, companies: List<mu.carfection.pos.core.network.CompanyDto>): JobOwing? {
+    val rank = companies.associate { it.id to it.sortOrder }
+    val open = invoices.filter { it.docType == "invoice" && it.status != "void" && it.status != "paid" }
+        .filter { deliveredOutstandingCents(it.totalIncl, it.amountPaid) > 0 }
+        .sortedWith(compareBy({ rank[it.legalEntityId] ?: Int.MAX_VALUE }, { it.legalEntityId ?: "" }, { it.number ?: "" }))
+    if (open.isEmpty()) return null
+    return JobOwing(open.first(), open.sumOf { deliveredOutstandingCents(it.totalIncl, it.amountPaid) })
+}
+
+/**
  * The bills of an IN-PROGRESS job that was settled before anyone marked it ready — every
  * issued bill on it paid in full, and at least one. Empty otherwise.
  *
@@ -212,6 +244,10 @@ data class JobsState(
     // sending the operator there showed them an empty screen.
     val viewInvoice: ReceiptDoc? = null,
     val viewInvoiceId: String? = null,
+    /** Every bill of the visit (one per company on a split visit); Print and Send cover them all. */
+    val viewInvoiceBills: List<FlowInvoiceRefDto> = emptyList(),
+    /** The shop's issuing companies (cached) — orders a split visit's bills. */
+    val companies: List<mu.carfection.pos.core.network.CompanyDto> = emptyList(),
     val viewInvoiceBusy: Boolean = false,
     val viewCustEmail: String? = null,
     val viewCustPhone: String? = null,
@@ -255,6 +291,7 @@ class JobsViewModel @Inject constructor(
     init {
         viewModelScope.launch { deviceRole.takesPayments.collect { t -> _s.update { it.copy(takesPayments = t) } } }
         viewModelScope.launch { catalog.hasWhatsAppFlow.collect { w -> _s.update { it.copy(whatsapp = w) } } }
+        viewModelScope.launch { runCatching { catalog.tillCompanies() }.getOrNull()?.let { c -> _s.update { it.copy(companies = c) } } }
     }
 
     init {
@@ -558,22 +595,20 @@ class JobsViewModel @Inject constructor(
     }
 
     // ── the job's invoice: read it, print it, send it ───────────────────────────
-    /** The bill this job was charged on — the live one, never a voided or draft copy. */
-    private fun liveInvoiceOf(j: JobBoardDto) =
-        j.invoices.lastOrNull { it.docType == "invoice" && it.status != "void" && it.status != "draft" }
-
-    fun openInvoiceView() {
+    /**
+     * "View invoice": the job's bill — on a split visit, the company bill [billId] (the first
+     * one when not given); the dialog's chips switch between the visit's bills.
+     */
+    fun openInvoiceView(billId: String? = null) {
         val job = active(_s.value) ?: return
-        val inv = liveInvoiceOf(job) ?: run { _s.update { it.copy(toast = "This job has no invoice yet") }; return }
-        _s.update { it.copy(viewInvoiceBusy = true, viewInvoiceId = inv.id, sendDone = null, sendError = null) }
+        val bills = jobBills(job.invoices, _s.value.companies)
+        val inv = bills.firstOrNull { it.id == billId } ?: bills.firstOrNull()
+            ?: run { _s.update { it.copy(toast = "This job has no invoice yet") }; return }
+        _s.update { it.copy(viewInvoiceBusy = true, viewInvoiceId = inv.id, viewInvoiceBills = bills, sendDone = null, sendError = null) }
         viewModelScope.launch {
-            runCatching { api.fetchInvoice(inv.id) ?: error("not found") }
-                .onSuccess { h ->
-                    val doc = saleReceiptDoc(
-                        h, catalog.receiptBizFor(h.legalEntityId), catalog.vatDefault().toInt(),
-                        depositAgreedCents = job.sourceQuote?.depositDue
-                            ?.let { runCatching { rupeesToCents(it) }.getOrDefault(0) } ?: 0,
-                    )
+            runCatching { invoiceSlip(job, inv.id) }
+                .onSuccess { (h, doc) ->
+                    if (_s.value.viewInvoiceId != inv.id) return@onSuccess // another chip was tapped since
                     _s.update {
                         it.copy(
                             viewInvoiceBusy = false, viewInvoice = doc,
@@ -582,21 +617,39 @@ class JobsViewModel @Inject constructor(
                     }
                 }
                 .onFailure { e ->
+                    if (_s.value.viewInvoiceId != inv.id) return@onFailure // another chip was tapped since
                     _s.update { it.copy(viewInvoiceBusy = false, viewInvoiceId = null, error = e.uiMessage("Couldn’t load the invoice")) }
                 }
         }
     }
 
-    fun closeInvoiceView() = _s.update {
-        it.copy(viewInvoice = null, viewInvoiceId = null, viewInvoiceBusy = false, sendBusy = false, sendDone = null, sendError = null)
+    /** A bill as the till prints it, rebuilt from what the server stored. */
+    private suspend fun invoiceSlip(job: JobBoardDto, id: String): Pair<mu.carfection.pos.core.network.SaleHistoryDto, ReceiptDoc> {
+        val h = api.fetchInvoice(id) ?: error("not found")
+        return h to saleReceiptDoc(
+            h, catalog.receiptBizFor(h.legalEntityId), catalog.vatDefault().toInt(),
+            depositAgreedCents = job.sourceQuote?.depositDue
+                ?.let { runCatching { rupeesToCents(it) }.getOrDefault(0) } ?: 0,
+        )
     }
 
-    /** Reprint the same slip the till prints — the printer is the only side effect. */
+    fun closeInvoiceView() = _s.update {
+        it.copy(viewInvoice = null, viewInvoiceId = null, viewInvoiceBills = emptyList(), viewInvoiceBusy = false, sendBusy = false, sendDone = null, sendError = null)
+    }
+
+    /** Reprint the same slips the till prints — every bill of the visit (a split visit is one
+     *  invoice per company, and the customer takes both) — the printer is the only side effect. */
     fun printInvoice() {
-        val doc = _s.value.viewInvoice ?: return
+        val s0 = _s.value
+        val doc = s0.viewInvoice ?: return
+        val job = active(s0)
+        val others = s0.viewInvoiceBills.filter { it.id != s0.viewInvoiceId }
         viewModelScope.launch {
-            runCatching { printer.printDoc(doc) }
-                .onSuccess { _s.update { it.copy(toast = "Sent to the printer") } }
+            runCatching {
+                printer.printDoc(doc)
+                if (job != null) others.forEach { b -> printer.printDoc(invoiceSlip(job, b.id).second) }
+            }
+                .onSuccess { _s.update { it.copy(toast = if (others.isEmpty()) "Sent to the printer" else "${others.size + 1} invoices sent to the printer") } }
                 .onFailure { e -> _s.update { it.copy(toast = e.uiMessage("Couldn’t print — check the printer in Settings")) } }
         }
     }
@@ -631,16 +684,27 @@ class JobsViewModel @Inject constructor(
     fun sendInvoice(channel: String, to: String, note: String = "") {
         val id = _s.value.viewInvoiceId ?: return
         if (to.isBlank() || _s.value.sendBusy) return
+        // Every bill of the visit, the one on screen first: a split visit is one invoice per
+        // company, and the customer is owed both.
+        val ids = listOf(id) + _s.value.viewInvoiceBills.map { it.id }.filter { it != id }
         _s.update { it.copy(sendBusy = true, sendDone = null, sendError = null) }
         viewModelScope.launch {
             // An invoice is never issued by its send (only quotations are) — the
             // outcome's issued fields stay null here.
-            val err = runCatching { sendApi.send(id, channel, to.trim(), note.trim().take(300), session.deviceId()).error }
-                .getOrElse { it.message ?: "Network error" }
+            var err: String? = null
+            for (each in ids) {
+                err = runCatching { sendApi.send(each, channel, to.trim(), note.trim().take(300), session.deviceId()).error }
+                    .getOrElse { it.message ?: "Network error" }
+                if (err != null) break
+            }
             _s.update { cur ->
-                // A late reply must never stamp a different invoice's dialog.
-                if (cur.viewInvoiceId != id) cur
-                else if (err == null) cur.copy(sendBusy = false, sendDone = if (channel == "email") "Sent by email ✓" else "Sent on WhatsApp ✓")
+                // A late reply must never stamp a different visit's dialog (switching between
+                // this visit's own bills keeps it).
+                if (cur.viewInvoiceId == null || cur.viewInvoiceId !in ids) cur
+                else if (err == null) cur.copy(
+                    sendBusy = false,
+                    sendDone = (if (ids.size > 1) "${ids.size} invoices sent" else "Sent") + if (channel == "email") " by email ✓" else " on WhatsApp ✓",
+                )
                 else cur.copy(sendBusy = false, sendError = err)
             }
         }
@@ -1081,14 +1145,11 @@ class JobsViewModel @Inject constructor(
     fun collectDeliveredBalance(onGo: () -> Unit) {
         val s0 = _s.value
         val job = active(s0) ?: return
-        // Any open bill: issued, partly paid, or the draft a ready job's bill still is.
+        // Any open bill: issued, partly paid, or the draft a ready job's bill still is — and on
+        // a split visit, EVERY company's bill: the pad owes their sum (see [jobOwing]).
         // Paid and voided are settled history, not something to collect.
-        val inv = job.invoices.firstOrNull { it.docType == "invoice" && it.status != "void" && it.status != "paid" }
-            ?: run { note("This job has no open bill"); return }
-        val outstanding = deliveredOutstandingCents(inv.totalIncl, inv.amountPaid)
-            .takeIf { it > 0 }
-            ?: run { note("Nothing left to collect on this bill"); return }
-        collectBus.request(inv.id, outstanding)
+        val owing = jobOwing(job.invoices, s0.companies) ?: run { note("Nothing left to collect on this job"); return }
+        collectBus.request(owing.openOn.id, owing.outstandingCents)
         if (!s0.takesPayments) {
             _s.update { it.copy(toast = "The bill is at the till — collect it there.") }
         } else {

@@ -809,7 +809,7 @@ class PosApi @Inject constructor(private val client: SupabaseClient) {
     // PostgREST refuses with "more than one relationship was found".
     suspend fun fetchJobs(): List<JobBoardDto> =
         client.postgrest.from("jobs")
-            .select(Columns.raw("id, status, customer_id, vehicle_id, scheduled_at, started_at, ready_at, delivered_at, cancelled_at, cancel_reason, board_dismissed_at, paused_at, paused_ms, estimated_minutes, technician_id, notes, checklist, damage_markers, source_quote_id, customers(name, phone), vehicles(plate, make, model, color), technician:app_users!jobs_technician_id_fkey(display_name),              source_quote:documents!jobs_source_quote_id_fkey(number, status, accepted_signature, deposit_due, checkout_group_id), invoices:documents!documents_job_id_fkey(id, number, doc_type, status, total_incl, amount_paid), certificates(number,  expires_at)")) {
+            .select(Columns.raw("id, status, customer_id, vehicle_id, scheduled_at, started_at, ready_at, delivered_at, cancelled_at, cancel_reason, board_dismissed_at, paused_at, paused_ms, estimated_minutes, technician_id, notes, checklist, damage_markers, source_quote_id, customers(name, phone), vehicles(plate, make, model, color), technician:app_users!jobs_technician_id_fkey(display_name),              source_quote:documents!jobs_source_quote_id_fkey(number, status, accepted_signature, deposit_due, checkout_group_id), invoices:documents!documents_job_id_fkey(id, number, doc_type, status, total_incl, amount_paid, legal_entity_id), certificates(number,  expires_at)")) {
                 order("created_at", io.github.jan.supabase.postgrest.query.Order.DESCENDING)
             }
             .decodeList()
@@ -834,7 +834,7 @@ class PosApi @Inject constructor(private val client: SupabaseClient) {
      */
     suspend fun fetchCustomerJobs(customerId: String): List<JobBoardDto> =
         client.postgrest.from("jobs")
-            .select(Columns.raw("id, status, created_at, scheduled_at, started_at, ready_at, delivered_at, cancelled_at, cancel_reason, notes, checklist, damage_markers, vehicles(plate, make, model, color), technician:app_users!jobs_technician_id_fkey(display_name),              source_quote:documents!jobs_source_quote_id_fkey(id, number, status, deposit_due), invoices:documents!documents_job_id_fkey(id, number, doc_type, status, total_incl, amount_paid), certificates(number,  expires_at)")) {
+            .select(Columns.raw("id, status, created_at, scheduled_at, started_at, ready_at, delivered_at, cancelled_at, cancel_reason, notes, checklist, damage_markers, vehicles(plate, make, model, color), technician:app_users!jobs_technician_id_fkey(display_name),              source_quote:documents!jobs_source_quote_id_fkey(id, number, status, deposit_due), invoices:documents!documents_job_id_fkey(id, number, doc_type, status, total_incl, amount_paid, legal_entity_id), certificates(number,  expires_at)")) {
                 filter { eq("customer_id", customerId) }
                 order("created_at", io.github.jan.supabase.postgrest.query.Order.DESCENDING)
             }
@@ -1408,6 +1408,14 @@ class PosApi @Inject constructor(private val client: SupabaseClient) {
         val plan = checkoutPlan(draftId)
         val due = splitVisitDueCents(row.lines, plan, checkoutDiscountsFrom(row.templateOverrides, plan)) ?: return null
         return (due - mu.carfection.pos.core.money.rupeesToCents(row.amountPaid)).coerceAtLeast(0)
+    }
+
+    /** The per-company discounts stored on a draft (template_overrides), amounts in rupees. */
+    suspend fun fetchStoredCompanyDiscounts(documentId: String): Map<String, mu.carfection.pos.core.data.CompanyDiscountSpec> {
+        val row = client.postgrest.from("documents").select(Columns.raw("template_overrides")) {
+            filter { eq("id", documentId) }
+        }.decodeList<JsonObject>().firstOrNull()
+        return storedCompanyDiscounts(row?.get("template_overrides"))
     }
 
     private suspend fun checkoutPlan(documentId: String): List<String> =

@@ -267,6 +267,29 @@ private fun ViewInvoiceDialog(s: JobsState, vm: JobsViewModel) {
                     }
                 }
 
+                // A split visit: one invoice per company. Each chip shows that company's bill;
+                // Print and Send below cover all of them.
+                if (s.viewInvoiceBills.size > 1) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        s.viewInvoiceBills.forEach { b ->
+                            val on = b.id == s.viewInvoiceId
+                            Box(
+                                Modifier.height(36.dp)
+                                    .background(if (on) Accent else Inset, RoundedCornerShape(10.dp))
+                                    .clickable(enabled = !on && !s.sendBusy) { vm.openInvoiceView(b.id) }
+                                    .padding(horizontal = 14.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(b.number ?: "Invoice", fontFamily = Barlow, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = if (on) AccentInk else TextSecondary)
+                            }
+                        }
+                    }
+                    Text(
+                        "This visit is billed as ${s.viewInvoiceBills.size} invoices, one per company — Print and Send cover them all.",
+                        fontFamily = Barlow, fontWeight = FontWeight.Medium, fontSize = 12.sp, color = TextMuted,
+                    )
+                }
+
                 s.viewInvoice?.let { d ->
                     Text(formatMUR(d.totalCents), fontFamily = Condensed, fontWeight = FontWeight.Bold, fontSize = 38.sp, color = TextPrimary)
                     // A deposit is not settlement: with anything still owed, the headline says
@@ -283,7 +306,7 @@ private fun ViewInvoiceDialog(s: JobsState, vm: JobsViewModel) {
                 }
 
                 Box(Modifier.fillMaxWidth().height(48.dp).background(Accent, RoundedCornerShape(12.dp)).clickable(onClick = vm::printInvoice), contentAlignment = Alignment.Center) {
-                    Text("Print", fontFamily = Barlow, fontWeight = FontWeight.Bold, fontSize = 14.5.sp, color = AccentInk)
+                    Text(if (s.viewInvoiceBills.size > 1) "Print all ${s.viewInvoiceBills.size}" else "Print", fontFamily = Barlow, fontWeight = FontWeight.Bold, fontSize = 14.5.sp, color = AccentInk)
                 }
 
                 SectionLabel("EMAIL")
@@ -705,14 +728,18 @@ private fun JobDetailSheet(
                     )
                 }
                 val doneN = j.checklist.count { it.done }
-                val liveInv = j.invoices.firstOrNull { it.docType == "invoice" && it.status != "void" }
+                // Every company's bill counts: a split visit's job carries one per company, and
+                // the first one listed may be paid while the other is not (jobOwing / jobBills).
+                val owing = jobOwing(j.invoices, s.companies)
+                val billedAndPaid = jobBills(j.invoices, s.companies).let { b -> b.isNotEmpty() && b.all { it.status == "paid" } } &&
+                    j.invoices.none { it.docType == "invoice" && it.status == "draft" }
                 // A car can leave OWING (on account): its bill stays open until it is paid.
                 // Reading it was possible ("view invoice") but collecting it was not — there
                 // was no pay path from the board. The second button latches the outstanding
                 // balance for the pad and walks there; on a quotation-only tablet there is
                 // nowhere to walk to, so it names TO COLLECT instead (same split as
                 // goToCheckout's ready-job path).
-                val deliveredOwing = j.status == "delivered" && liveInv != null && liveInv.status != "paid"
+                val deliveredOwing = j.status == "delivered" && owing != null
                 if (deliveredOwing) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                         Box(Modifier.weight(1f).height(56.dp).border(1.dp, AccentLine, RoundedCornerShape(14.dp)).clickable(enabled = !s.busy) { vm.openInvoiceView() }, contentAlignment = Alignment.Center) {
@@ -758,14 +785,14 @@ private fun JobDetailSheet(
                     j.status == "in_progress" -> (if (j.checklist.isNotEmpty() && doneN == j.checklist.size) "Mark ready for collection" else "Mark ready" + if (j.checklist.isNotEmpty()) " ($doneN/${j.checklist.size} checklist)" else "") to { vm.markReady() }
                     // Bill settled before the car was done: checkout has nothing to collect, so
                     // the handover is recorded here — the only ready→delivered path for prepaid.
-                    j.status == "ready" && liveInv?.status == "paid" -> "Car collected — mark delivered" to { vm.deliverPaidJob() }
+                    j.status == "ready" && billedAndPaid -> "Car collected — mark delivered" to { vm.deliverPaidJob() }
                     // Ensures the quote's priced invoice is waiting in TO COLLECT first.
                     j.status == "ready" -> (if (s.takesPayments) "Go to checkout →" else "Raise the invoice →") to { vm.goToCheckout(onGoCheckout) }
                     // A car can leave OWING (on account): its bill stays in TO COLLECT until it
                     // is paid — say so, instead of pretending delivered means settled.
                     // (Delivered-owing renders its own two-button row above; this is every
                     // other status with an open bill.)
-                    liveInv != null && liveInv.status != "paid" -> "Balance owed — view invoice" to { vm.openInvoiceView() }
+                    owing != null -> "Balance owed — view invoice" to { vm.openInvoiceView() }
                     else -> "View invoice" to { vm.openInvoiceView() }
                 }
                 val muted = j.status == "delivered"

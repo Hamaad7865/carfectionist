@@ -94,6 +94,35 @@ fun splitByCompany(
 fun combinedTotalCents(parts: List<CompanyPart>): Long = parts.sumOf { it.totals.totalCents }
 
 /**
+ * A split visit's bill as issue_checkout issues it: one invoice per company, each with ITS OWN
+ * quote's discount ([discounts], amounts in cents) — and only when the bill really spans more
+ * than one company (a one-company bill is issue_document's, which takes no stored discount).
+ * Line figures are each line's own (a non-VAT company's at 0 VAT); the order discount, subtotal,
+ * VAT and total are the companies' bills summed.
+ */
+fun visitBillTotals(
+    lines: List<DocLineIn>,
+    companyOf: (Int) -> String?,
+    companies: List<CompanyDto>,
+    discounts: Map<String, CompanyDiscount>,
+): DocDiscountTotals {
+    val spans = splitByCompany(lines, companyOf, companies).size > 1
+    val parts = splitByCompany(lines, companyOf, companies, if (spans) discounts else emptyMap())
+    val fallback = defaultCompanyId(companies)
+    val nonVat = companies.filter { !it.vatRegistered }.map { it.id }.toSet()
+    val each = computeDocTotals(
+        lines.mapIndexed { i, l -> if ((companyOf(i) ?: fallback) in nonVat) l.copy(vatRatePct = 0.0) else l },
+        orderKind = null, orderPct = 0.0, orderAmtInclCents = 0L,
+    )
+    return each.copy(
+        orderDiscountInclCents = parts.sumOf { it.totals.orderDiscountInclCents },
+        subtotalCents = parts.sumOf { it.totals.subtotalCents },
+        vatCents = parts.sumOf { it.totals.vatCents },
+        totalCents = parts.sumOf { it.totals.totalCents },
+    )
+}
+
+/**
  * The job cards a quote produced. A split visit opens ONE job, from its first company's quote
  * (the group id, app.quote_pair_job) — so the other company's quote finds it through [groupId].
  */

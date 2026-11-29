@@ -31,17 +31,27 @@ const val COMPANY_DISCOUNTS_KEY = "companyDiscounts"
  */
 fun checkoutDiscountsFrom(overrides: JsonElement?, plan: List<String>): List<CompanyDiscountSpec> {
     if (plan.size <= 1) return emptyList()
-    val stored = ((overrides as? JsonObject)?.get(COMPANY_DISCOUNTS_KEY) as? JsonObject) ?: return emptyList()
-    return plan.mapNotNull { id ->
-        val d = stored[id] as? JsonObject ?: return@mapNotNull null
+    val stored = storedCompanyDiscounts(overrides)
+    return plan.mapNotNull { stored[it] }
+}
+
+/**
+ * Every well-formed per-company discount stored on a draft, by company — amounts in RUPEES, as
+ * issue_checkout takes them. Which of them apply is the caller's: only the companies the split
+ * will bill, and only when it bills more than one ([checkoutDiscountsFrom]).
+ */
+fun storedCompanyDiscounts(overrides: JsonElement?): Map<String, CompanyDiscountSpec> {
+    val stored = ((overrides as? JsonObject)?.get(COMPANY_DISCOUNTS_KEY) as? JsonObject) ?: return emptyMap()
+    return stored.entries.mapNotNull { (id, el) ->
+        val d = el as? JsonObject ?: return@mapNotNull null
         val kind = (d["kind"] as? JsonPrimitive)?.takeIf { it.isString }?.content
         if (kind != "percent" && kind != "amount") return@mapNotNull null
         val raw = (d["value"] as? JsonPrimitive)?.content?.toDoubleOrNull() ?: return@mapNotNull null
         if (!raw.isFinite() || raw <= 0 || (kind == "percent" && raw > 100)) return@mapNotNull null
         val value = if (kind == "amount") Math.round(raw) / 100.0 else raw
         val reason = (d["reason"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim()?.takeIf { it.isNotEmpty() }
-        CompanyDiscountSpec(legalEntityId = id, kind = kind, value = value, reason = reason)
-    }
+        id to CompanyDiscountSpec(legalEntityId = id, kind = kind, value = value, reason = reason)
+    }.toMap()
 }
 
 /**

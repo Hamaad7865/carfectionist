@@ -669,6 +669,9 @@ data class QuoteState(
     /** Same, for the BILL — its own document, its own approval. Reset whenever the bill
      *  closes or a fresh one is raised, so it never survives past the visit it was given for. */
     val billApprovedMaxCents: Long? = null,
+    /** A split visit's bill: each company's discount as stored on the draft (amount in CENTS),
+     *  read when the bill opens. issue_checkout applies these, not the open quote's own. */
+    val billCompanyDiscounts: Map<String, CompanyDiscount> = emptyMap(),
     val overrideOwners: List<UserNameDto>? = null, // null = loading
     val overrideOwnersError: String? = null,
     val overrideOwnerId: String? = null,
@@ -1615,7 +1618,13 @@ class QuoteViewModel @Inject constructor(
     // its LINES are its own, since a carwash item added at the counter is a fresh line the
     // quote never saw.
     fun billAllowance(s: QuoteState): Allowance =
-        computeAllowance(s.billLines.map { it.toAllowanceInput() }, allowanceDocDiscount(s), s.billApprovedMaxCents, s.carwashPct)
+        computeAllowance(
+            s.billLines.map { it.toAllowanceInput() },
+            // A split visit's bill has no bill-wide discount: each company's own was allowed on its
+            // own quote, and issue_document checks each company's bill again on its own.
+            if (splitBill(s)) null else allowanceDocDiscount(s),
+            s.billApprovedMaxCents, s.carwashPct,
+        )
 
     fun billDiscountBlockReason(s: QuoteState): String? {
         val a = billAllowance(s)
@@ -2533,7 +2542,17 @@ class QuoteViewModel @Inject constructor(
                 val draft = api.convertQuoteToInvoice(quoteId)
                 // Already issued (by the board, say) — nothing to add to, hand it back as it stands.
                 if (draft.status != null && draft.status != "draft") return@runCatching Pair(draft, emptyList<QuoteLine>())
-                Pair(draft, api.fetchQuoteLines(draft.id).map { storedLine(it, _s.value.pricesInclVat, _s.value.products, _s.value.carwashPct, _s.value.policyDefaults) })
+                val billLines = api.fetchQuoteLines(draft.id).map { storedLine(it, _s.value.pricesInclVat, _s.value.products, _s.value.carwashPct, _s.value.policyDefaults) }
+                // A split visit's bill carries each quote's own discount on the side; the panel
+                // prices with those. A failed read shows the panel without them (issuing still
+                // applies them) rather than blocking the bill.
+                val stored = if (_s.value.companies.size > 1) runCatching { api.fetchStoredCompanyDiscounts(draft.id) }.getOrDefault(emptyMap()) else emptyMap()
+                _s.update { st ->
+                    st.copy(billCompanyDiscounts = stored.mapValues { (_, d) ->
+                        CompanyDiscount(d.kind, if (d.kind == "amount") Math.round(d.value * 100).toDouble() else d.value)
+                    })
+                }
+                Pair(draft, billLines)
                 // Raising the bill accepts the quote on the server too (convert_quote_to_invoice,
                 // 20260804000010) — carry that here, or the screen keeps offering to re-save and
                 // re-bill a draft the server no longer has.
@@ -2672,7 +2691,26 @@ class QuoteViewModel @Inject constructor(
         if (!billEditable(st, i)) st else st.copy(billLines = st.billLines.filterIndexed { j, _ -> j != i }, billQuotedCount = quotedCountAfterRemoval(i, st.billQuotedCount))
     }
 
-    fun billTotals(s: QuoteState): DocDiscountTotals = lineTotals(s, s.billLines)
+    fun billTotals(s: QuoteState): DocDiscountTotals =
+        if (splitBill(s)) splitBillTotals(s) else lineTotals(s, s.billLines)
+
+    /**
+     * This bill is a split visit's: one invoice per company, each with its OWN quote's discount
+     * (template_overrides, applied by issue_checkout). The open quote's discount is only one of
+     * them — the panel used to take it off every company's lines, so opened from the tyres quote
+     * the services were discounted too, and from the services quote no discount showed at all.
+     */
+    private fun splitBill(s: QuoteState): Boolean =
+        s.companies.size > 1 && (!s.checkoutGroupId.isNullOrEmpty() || s.billCompanyDiscounts.isNotEmpty())
+
+    /** The bill as issue_checkout will issue it: per company, each company's own discount — only
+     *  when it really bills more than one company (as checkoutDiscountsFrom decides at issue). */
+    private fun splitBillTotals(s: QuoteState): DocDiscountTotals =
+        visitBillTotals(
+            s.billLines.map { it.toDocLineIn() },
+            { i -> lineCompanyId(s.billLines[i].productId, s.productCompany, s.companies) },
+            s.companies, s.billCompanyDiscounts,
+        )
 
     /**
      * What a set of lines comes to, priced the way this document prices.
@@ -2706,7 +2744,7 @@ class QuoteViewModel @Inject constructor(
      *  one — and a second bill was never a document in the first place. */
     fun closeBill() = _s.update {
         it.copy(
-            billOpen = false, billLinesOpen = false, billLines = emptyList(), billDocId = null, billDiscountReason = "",
+            billOpen = false, billLinesOpen = false, billLines = emptyList(), billDocId = null, billDiscountReason = "", billCompanyDiscounts = emptyMap(),
             // The bill just closed is the document this was approved for — clear it rather
             // than risk it surviving onto a bill raised on a later visit under the same quote.
             billApprovedMaxCents = null, overrideTarget = if (it.overrideTarget == "bill") null else it.overrideTarget,
@@ -2774,7 +2812,7 @@ class QuoteViewModel @Inject constructor(
                 _s.update {
                     it.copy(
                         busy = false, billOpen = false, billLinesOpen = false,
-                        billLines = emptyList(), billDocId = null, billQuotedCount = 0,
+                        billLines = emptyList(), billDocId = null, billQuotedCount = 0, billCompanyDiscounts = emptyMap(),
                         billApprovedMaxCents = null, // this bill is done; nothing to carry forward
                         billed = it.billed || issue,
                         // Only an issued bill takes over the screen. A saved one says so where

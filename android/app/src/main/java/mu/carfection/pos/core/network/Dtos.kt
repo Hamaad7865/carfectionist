@@ -322,6 +322,9 @@ data class FlowInvoiceRefDto(
     // raised from it or a plain copy of it. Only the quotes list asks for it; every
     // other embed omits it and decodes null.
     @SerialName("revision_of") val revisionOf: String? = null,
+    // The company that issued this bill. A split visit's job carries one bill per company; the
+    // jobs board embed asks for it so the card can show them in the shop's company order.
+    @SerialName("legal_entity_id") val legalEntityId: String? = null,
 )
 
 @Serializable
