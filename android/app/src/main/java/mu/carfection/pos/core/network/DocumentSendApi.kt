@@ -34,7 +34,8 @@ private data class SendDocumentResponse(val ok: Boolean = false, val error: Stri
 /**
  * [error] null means it went. [issuedNumber]/[issuedStatus] are set ONLY when this send
  * is what issued the document — sending a draft quotation issues it, and the tablet has
- * to stop showing a DRAFT chip over a quote the server has since frozen.
+ * to stop showing a DRAFT chip over a quote the server has since frozen. They can be set
+ * WITH an [error]: the quote was issued, then its delivery failed.
  */
 data class SendOutcome(
     val error: String?,
@@ -82,7 +83,9 @@ class DocumentSendApi @Inject constructor(private val client: SupabaseClient) {
                 val parsed = runCatching { json.decodeFromString<SendDocumentResponse>(text) }.getOrNull()
                 when {
                     parsed?.ok == true -> SendOutcome(null, parsed.issued?.number, parsed.issued?.status, parsed.issued?.parts ?: 1)
-                    parsed?.error != null -> SendOutcome(parsed.error)
+                    // Issued on the way out, then the delivery failed: the number still came
+                    // back, and the tablet must stop treating the quote as a draft.
+                    parsed?.error != null -> SendOutcome(parsed.error, parsed.issued?.number, parsed.issued?.status, parsed.issued?.parts ?: 1)
                     else -> SendOutcome("Send failed (HTTP $code)")
                 }
             } catch (e: Exception) {

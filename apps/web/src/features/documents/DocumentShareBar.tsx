@@ -18,6 +18,7 @@ export function DocumentShareBar({
   number,
   onBeforeSend,
   onSent,
+  onIssued,
 }: {
   documentId: string;
   number: string | null;
@@ -31,6 +32,8 @@ export function DocumentShareBar({
   /** Fires on a successful send; `issued` is set when the send is what issued a
    *  draft quotation. Defaults to refreshing the route. */
   onSent?: (issued?: { number: string; status: string; parts?: number }) => void;
+  /** The send issued the draft, then failed to deliver it. Defaults to refreshing the route. */
+  onIssued?: (issued: { number: string; status: string; parts?: number }) => void;
 }) {
   const router = useRouter();
   const whatsapp = useWhatsApp();
@@ -127,6 +130,7 @@ export function DocumentShareBar({
           // Sending a draft quotation issues it — the page is now showing a number
           // and a status it does not know about.
           onSent={onSent ?? ((issued) => { if (issued) router.refresh(); })}
+          onIssued={onIssued ?? (() => router.refresh())}
         />
       )}
     </>

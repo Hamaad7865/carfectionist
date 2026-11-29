@@ -57,8 +57,14 @@ describe("sendDocument — what may be sent without a number", () => {
     // stale till refuse a quotation. The key mirrors quote-accept:<id>, so a double-tap
     // replays instead of burning a second number.
     expect(issueDocument).toHaveBeenCalledWith(sb, "doc-1", null, "quote-send:doc-1", null);
-    // Past the gate: it failed on the bad address, not on being a draft.
-    expect(r).toEqual({ ok: false, error: "That email address doesn't look right." });
+    // Past the gate: it failed on the bad address, not on being a draft — and the failure says
+    // the quote WAS issued, or the caller keeps a draft the server has frozen (see below).
+    expect(r).toEqual({ ok: false, error: "That email address doesn't look right.", issued: { number: "A00124", status: "issued", parts: 1 } });
+  });
+
+  it("a quote that was already numbered before the send carries no `issued` on failure", async () => {
+    const r = await send(client([{ ...draftQuote, number: "A00124", status: "issued" }]));
+    expect(r).not.toHaveProperty("issued");
   });
 
   it("refuses a draft invoice — issuing one takes stock and files a sale", async () => {
@@ -164,7 +170,14 @@ describe("sendDocument — a two-company shop (tyre centre)", () => {
     // Same key and no till, exactly as a one-company send — the split is the database's.
     expect(issueCheckout).toHaveBeenCalledWith(sb, "doc-1", null, "quote-send:doc-1", null, null);
     // The first quote reached delivery (and stopped on the bad address); the second follows it.
-    expect(r).toEqual({ ok: false, error: "That email address doesn't look right." });
+    // The failure still names what was issued. Without it the tablet kept its DRAFT chip, and
+    // Accept → create job re-saved the whole cart over the issued first-company quote, then asked
+    // issue_checkout for a second split: "only a draft can be split by company (this one is issued)".
+    expect(r).toEqual({
+      ok: false,
+      error: "That email address doesn't look right.",
+      issued: { number: "Q-0001 + SQ-0001", status: "issued", parts: 2 },
+    });
   });
 });
 

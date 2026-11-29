@@ -296,7 +296,7 @@ const sendDocSchema = z.object({
 /** Email / WhatsApp the document PDF to the customer (same engine as the tablet). */
 export async function sendDocumentAction(
   input: z.infer<typeof sendDocSchema>,
-): Promise<{ ok: true; issued?: { number: string; status: string; parts?: number } } | { ok: false; error: string }> {
+): Promise<{ ok: true; issued?: { number: string; status: string; parts?: number } } | { ok: false; error: string; issued?: { number: string; status: string; parts?: number } }> {
   await requireRole(...WRITE_ROLES);
   const p = sendDocSchema.safeParse(input);
   if (!p.success) return { ok: false, error: "Invalid input" };
@@ -324,7 +324,7 @@ const REMINDER_NOTE = "A friendly reminder that this invoice is still outstandin
  *  optional auto-reminders on an unpaid invoice. */
 export async function deliverDocumentAction(
   input: z.infer<typeof deliverSchema>,
-): Promise<{ ok: true; scheduled: boolean; reminders: number; issued?: { number: string; status: string; parts?: number } } | { ok: false; error: string }> {
+): Promise<{ ok: true; scheduled: boolean; reminders: number; issued?: { number: string; status: string; parts?: number } } | { ok: false; error: string; issued?: { number: string; status: string; parts?: number } }> {
   await requireRole(...WRITE_ROLES);
   const p = deliverSchema.safeParse(input);
   if (!p.success) return { ok: false, error: "Invalid input" };
@@ -393,7 +393,8 @@ export async function deliverDocumentAction(
       tenant_id: doc.tenant_id, document_id: id, channel, to_addr: toAddr,
       note: note ?? null, kind: "send", scheduled_at: when.toISOString(), created_by: createdBy,
     })));
-    if (error) return { ok: false, error: `Couldn't schedule: ${error.message}` };
+    // Already issued above: say so with the failure, or the builder keeps treating it as a draft.
+    if (error) return { ok: false, error: `Couldn't schedule: ${error.message}`, issued };
     scheduled = true;
   } else {
     const { sendDocument } = await import("@/lib/send-document");

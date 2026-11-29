@@ -1994,6 +1994,7 @@ class QuoteViewModel @Inject constructor(
         discountBlockReason(s)?.let { reason -> _s.update { it.copy(error = reason, updateConfirmOpen = false) }; return }
         _s.update { it.copy(busy = true, error = null, updateConfirmOpen = false) }
         viewModelScope.launch {
+            staleDraftRow(s)?.let { stopOnStale(it); return@launch } // see StaleDraft.kt
             runCatching {
                 val quoteId =
                     if (s.status == "draft" || s.amending)
@@ -2317,6 +2318,10 @@ class QuoteViewModel @Inject constructor(
         splitBlockReason(s)?.let { reason -> _s.update { it.copy(error = reason) }; return }
         _s.update { it.copy(busy = true, error = null) }
         viewModelScope.launch {
+            // The screen says draft but the server already issued it (a send whose delivery
+            // failed, or another device): saving would write the cart over the issued quote and
+            // the split below would be refused — "only a draft can be split by company".
+            staleDraftRow(s)?.let { stopOnStale(it); return@launch }
             runCatching {
                 // The signature uploads first — if it can't be stored, nothing is accepted.
                 val sigPath = signaturePng?.let {
@@ -2333,7 +2338,8 @@ class QuoteViewModel @Inject constructor(
                 // first (the same issue_checkout the send uses) — accepting it as it stands would
                 // number ONE quote spanning both. The accept below then covers the whole visit.
                 val quoteId =
-                    if (s.status == "draft" && spansCompanies(s)) api.issueQuoteAcrossCompanies(savedId, "quote-accept:$savedId").firstOrNull() ?: savedId
+                    if (splitBeforeAccept(draftCheck(s.status, s.amending, serverStatus = null), s.status, spansCompanies(s)))
+                        api.issueQuoteAcrossCompanies(savedId, "quote-accept:$savedId").firstOrNull() ?: savedId
                     else savedId
                 // Signed, but the work is not starting today — no job, no card on the board.
                 // "Create job" on this quote raises it whenever the customer comes back.
@@ -2503,6 +2509,7 @@ class QuoteViewModel @Inject constructor(
         splitBlockReason(s, billing = true)?.let { reason -> _s.update { it.copy(error = reason) }; return }
         _s.update { it.copy(busy = true, error = null) }
         viewModelScope.launch {
+            staleDraftRow(s)?.let { stopOnStale(it); return@launch } // see StaleDraft.kt
             runCatching {
                 // same freeze rule as accept: drafts — and quotes reopened with
                 // Revise — are re-saved, everything else converts as-is
@@ -2804,6 +2811,9 @@ class QuoteViewModel @Inject constructor(
         discountBlockReason(s)?.let { reason -> _s.update { it.copy(sendError = reason) }; return }
         _s.update { it.copy(sendBusy = true, sendError = null, sendDone = null) }
         viewModelScope.launch {
+            // Sent from elsewhere (or by an earlier send whose delivery failed): re-saving the
+            // screen would write it over the issued quote. Reload instead (StaleDraft.kt).
+            staleDraftRow(s)?.let { stopOnStale(it); return@launch }
             val saved = runCatching {
                 if (s.status == "draft" || s.amending) api.saveQuoteDraft(s.quoteId, cid, s.vehicleId, linesJson(s), docDiscountKind(s), docDiscountValue(s), s.discountReason, intakeJson(s)).id
                 else s.quoteId ?: error("This quote hasn't been saved yet")
@@ -2826,6 +2836,15 @@ class QuoteViewModel @Inject constructor(
                 // A late result must not stamp a DIFFERENT quote's dialog (the
                 // operator may have dismissed and accepted another quote meanwhile).
                 if (cur.quoteId != saved) cur
+                // Issued on the way out, then the delivery failed: the quote is no longer a
+                // draft, whatever else went wrong. Keeping the DRAFT chip is what let Accept
+                // re-save the cart over it and ask for a second split (see StaleDraft.kt).
+                else if (out.error != null && out.issuedStatus != null) cur.copy(
+                    sendBusy = false, sendError = out.error,
+                    status = out.issuedStatus,
+                    ref = out.issuedNumber ?: cur.ref,
+                    checkoutGroupId = if (out.issuedParts > 1) saved else cur.checkoutGroupId,
+                )
                 else if (out.error == null) cur.copy(
                     sendBusy = false,
                     sendDone = when {
@@ -2845,7 +2864,48 @@ class QuoteViewModel @Inject constructor(
                     customerPhone = if (channel == "whatsapp") to.trim() else cur.customerPhone,
                 ) else cur.copy(sendBusy = false, sendError = out.error)
             }
-            if (out.error == null && out.issuedNumber != null) loadQuotes()
+            if (out.error == null && out.issuedNumber != null && out.issuedParts <= 1) loadQuotes()
+            // Split one per company, or failed with no word on whether it was issued (a lost
+            // reply): the screen may no longer match the server — read the quote back as it
+            // now stands, keeping what the send said.
+            else if (s.status == "draft" && !s.amending && (out.issuedParts > 1 || out.error != null)) {
+                val row = serverQuote(saved)
+                // Same late-reply rule: only while this quote is still the one on screen (back()
+                // keeps quoteId, so the mode matters too — never pull the list back into a builder).
+                if (row != null && row.status != "draft" && _s.value.quoteId == saved && _s.value.mode == QuoteMode.BUILDER) reopenFromServer(row) { st ->
+                    st.copy(sendError = out.error, sendDone = if (out.error == null) sendDoneText(out, channel) else null)
+                } else if (out.issuedNumber != null) loadQuotes()
+            }
         }
+    }
+
+    private fun sendDoneText(out: mu.carfection.pos.core.network.SendOutcome, channel: String): String = when {
+        out.issuedParts > 1 -> "${out.issuedParts} quotes sent ${if (channel == "email") "by email" else "on WhatsApp"} ✓"
+        channel == "email" -> "Sent by email ✓"
+        else -> "Sent on WhatsApp ✓"
+    }
+
+    /** The server's copy of this quote, or null when it has none / cannot be read (see [draftCheck]). */
+    private suspend fun serverQuote(id: String?): QuoteRowDto? =
+        id?.let { qid -> runCatching { api.fetchQuotes().firstOrNull { it.id == qid } }.getOrNull() }
+
+    /** The screen's DRAFT that the server has since issued, or null when the screen can be trusted. */
+    private suspend fun staleDraftRow(s: QuoteState): QuoteRowDto? {
+        if (s.status != "draft" || s.amending || s.quoteId == null) return null
+        val row = serverQuote(s.quoteId) ?: return null
+        return row.takeIf { draftCheck(s.status, s.amending, it.status) == DraftCheck.STALE }
+    }
+
+    /** Reload [row] into the builder exactly as the server holds it (status, number, lines), then [after]. */
+    private fun reopenFromServer(row: QuoteRowDto, after: (QuoteState) -> QuoteState = { it }) {
+        openQuote(row)
+        _s.update(after)
+        loadQuotes()
+    }
+
+    /** Stop an action on a stale draft: nothing is saved, the quote is reloaded, the operator is told. */
+    private fun stopOnStale(row: QuoteRowDto) = reopenFromServer(row) {
+        val msg = staleDraftMessage(row.number)
+        it.copy(busy = false, error = msg, sendBusy = false, sendError = if (it.sendOpen) msg else null)
     }
 }

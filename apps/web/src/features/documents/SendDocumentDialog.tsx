@@ -31,6 +31,7 @@ export function SendDocumentDialog({
   channel: askedChannel,
   onClose,
   onSent,
+  onIssued,
 }: {
   documentId: string;
   channel: "email" | "whatsapp";
@@ -38,6 +39,9 @@ export function SendDocumentDialog({
   /** Fires on a successful send. `issued` is set when THIS send is what issued a
    *  draft quotation, so the caller can retire its Draft chip. */
   onSent?: (issued?: { number: string; status: string; parts?: number }) => void;
+  /** Fires when the send FAILED after issuing the draft quotation (the delivery broke, not the
+   *  issue). The dialog keeps showing the error; the caller must stop treating it as a draft. */
+  onIssued?: (issued: { number: string; status: string; parts?: number }) => void;
 }) {
   // A shop with no WhatsApp (the tyre centre) gets the email sheet, whoever opened it.
   const channel = useWhatsApp() ? askedChannel : "email";
@@ -101,7 +105,8 @@ export function SendDocumentDialog({
     });
     setBusy(false);
     if (!r.ok) {
-      setError(r.error);
+      setError(r.issued ? `${r.error} — the quotation was issued as ${r.issued.number}; send it again from its page.` : r.error);
+      if (r.issued) onIssued?.(r.issued);
       return;
     }
     const bits = [

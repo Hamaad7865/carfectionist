@@ -109,10 +109,13 @@ export interface SendDocumentInput {
 }
 
 /** `issued` is set only when THIS send is what issued the document, so the caller
- *  can retire its "Draft" chip instead of showing one over a frozen quote. */
+ *  can retire its "Draft" chip instead of showing one over a frozen quote. A FAILED send
+ *  carries it too when the quote was issued before the delivery failed: the quote is no
+ *  longer a draft either way, and a caller that kept treating it as one re-saved the cart
+ *  over it and asked for a second split ("only a draft can be split by company"). */
 export type SendDocumentResult =
   | { ok: true; issued?: { number: string; status: string; parts?: number } }
-  | { ok: false; error: string };
+  | { ok: false; error: string; issued?: { number: string; status: string; parts?: number } };
 
 const KIND_LABEL: Record<string, string> = { quote: "quotation", invoice: "invoice", credit_note: "credit note" };
 
@@ -169,7 +172,8 @@ export async function sendDocument(i: SendDocumentInput): Promise<SendDocumentRe
     // The document already loaded above needs no second read unless this send just issued it.
     const r = await deliverOne({ ...i, docId: ids[k] }, !issued && ids[k] === i.docId ? d : null);
     if (!r.ok) {
-      return { ok: false, error: ids.length > 1 && k > 0 ? `${r.error} (${k} of ${ids.length} quotes were sent before this.)` : r.error };
+      const error = ids.length > 1 && k > 0 ? `${r.error} (${k} of ${ids.length} quotes were sent before this.)` : r.error;
+      return issued ? { ok: false, error, issued } : { ok: false, error };
     }
   }
   return { ok: true, issued };

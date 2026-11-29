@@ -43,7 +43,13 @@ export async function issueAcrossCompanies(sb: Client, documentId: string, o: Is
   // Only a draft that really spans companies takes per-company discounts; a stale entry left from
   // an earlier edit (the draft has since lost its other company's lines) is ignored.
   let discounts: rpc.CheckoutDiscount[] | null = null;
-  const { data: doc } = await sb.from("documents").select("status, template_overrides").eq("id", documentId).maybeSingle();
+  const { data: doc } = await sb.from("documents").select("status, doc_type, template_overrides, checkout_group_id").eq("id", documentId).maybeSingle();
+  // Already split and issued — by a send whose delivery then failed, or on another device. Only
+  // a draft can be split, so issue_checkout would refuse ("only a draft can be split by company
+  // (this one is issued)"): hand back what was issued instead, as a replay would.
+  if (doc && (doc as any).status !== "draft" && (doc as any).checkout_group_id) {
+    return issuedGroup(sb, (doc as any).checkout_group_id as string, (doc as any).doc_type as string);
+  }
   if ((doc as any)?.status === "draft") {
     const stored = readCompanyDiscounts((doc as any)?.template_overrides);
     if (Object.keys(stored).length > 0) {
@@ -55,5 +61,23 @@ export async function issueAcrossCompanies(sb: Client, documentId: string, o: Is
     }
   }
   return rpc.issueCheckout(sb as any, documentId, stock, key, session, discounts);
+}
+
+const ISSUED_COLS =
+  "id, doc_type, status, number, subtotal_excl, vat_total, total_incl, amount_paid, revision, customer_id, source_document_id, issued_at, legal_entity_id, checkout_group_id";
+
+/** Every live document of an already-issued split, in company order (sort_order, then id) — the
+ *  order issue_checkout returns them in, so [0] is the group's first (the draft's own id). */
+async function issuedGroup(sb: Client, groupId: string, docType: string): Promise<rpc.CheckoutDocumentRow[]> {
+  const [{ data: docs }, { data: ents }] = await Promise.all([
+    sb.from("documents").select(ISSUED_COLS).eq("checkout_group_id", groupId).eq("doc_type", docType).neq("status", "void"),
+    sb.from("legal_entities").select("id, sort_order"),
+  ]);
+  const rank = new Map(((ents ?? []) as any[]).map((e) => [e.id as string, Number(e.sort_order)]));
+  const rows = [...((docs ?? []) as rpc.CheckoutDocumentRow[])];
+  const key = (r: rpc.CheckoutDocumentRow) => r.legal_entity_id ?? "";
+  rows.sort((a, b) =>
+    (rank.get(key(a)) ?? Infinity) - (rank.get(key(b)) ?? Infinity) || (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0));
+  return rows;
 }
 /* eslint-enable @typescript-eslint/no-explicit-any */

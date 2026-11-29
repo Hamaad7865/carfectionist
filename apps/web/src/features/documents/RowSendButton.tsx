@@ -34,6 +34,8 @@ export function RowSendButton({ documentId }: { documentId: string }) {
           onClose={() => setOpen(false)}
           // A draft quotation sent from this row now HAS a number and reads "issued".
           onSent={(issued) => { if (issued) router.refresh(); }}
+          // Issued, then the delivery failed: the row reads "issued" now all the same.
+          onIssued={() => router.refresh()}
         />
       )}
     </>

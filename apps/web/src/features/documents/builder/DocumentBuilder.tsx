@@ -655,6 +655,13 @@ export function DocumentBuilder({
                 dispatch({ type: "issued", number: issued.number, status: issued.status });
                 router.refresh();
               }}
+              // Issued, then the delivery failed: the builder must stop autosaving a draft the
+              // server has frozen (and, for a two-company quote, already split) — saving it would
+              // write the whole cart back over the first company's quote. The dialog keeps the error.
+              onIssued={(issued) => {
+                dispatch({ type: "issued", number: issued.number, status: issued.status });
+                router.refresh();
+              }}
             />
           )
         )}
