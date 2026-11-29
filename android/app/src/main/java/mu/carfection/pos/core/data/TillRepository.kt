@@ -83,6 +83,23 @@ class TillRepository @Inject constructor(
     /** Today's shared drawer without touching the device fallback (join flow). */
     suspend fun shopTill(): CashSessionDto? = api.shopTill()
 
+    /**
+     * Tills left open on an EARLIER trading day, on any device, oldest first — each with
+     * its business date ("2026-11-22"). These are what make opening today's till refuse.
+     *
+     * "Earlier" is decided against today's shared drawer, not the tablet's clock: when
+     * today's till is open, anything on another trading day is stale; when it is not,
+     * every open till is (shop_till would have returned a today one). Read-only and kept
+     * OUT of [current]: a stale till must never become the one the counter sells on, or
+     * today's sales would land in yesterday's journal.
+     */
+    suspend fun staleTills(): List<Pair<CashSessionDto, String>> {
+        val today = api.shopTill()
+        return api.openTillsWithDate().filter { (s, _) ->
+            today == null || (s.id != today.id && s.tradingDayId != today.tradingDayId)
+        }
+    }
+
     suspend fun open(openingFloatCents: Long): CashSessionDto =
         api.openCashSession(session.deviceId(), centsToRupees(openingFloatCents))
             .also { _current.value = it; remember(it) }

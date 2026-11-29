@@ -2016,6 +2016,48 @@ class PosApi @Inject constructor(private val client: SupabaseClient) {
         runCatching {
             client.postgrest.rpc("shop_till", buildJsonObject {}).decodeAs<CashSessionDto>()
         }.getOrNull()
+
+    /**
+     * Every till still open in the shop, ANY device, oldest first, with the trading
+     * date it belongs to. The tablet uses it to find yesterday's uncounted drawer —
+     * the one that makes `open_cash_session` refuse with "yesterday's till is still
+     * open". [openSessionForDevice] only finds this tablet's own; a till left open by
+     * the web desk ('back-office') or another tablet was invisible, so the refusal
+     * had no way out on the tablet.
+     */
+    suspend fun openTillsWithDate(): List<Pair<CashSessionDto, String>> =
+        client.postgrest.from("cash_sessions")
+            .select(
+                Columns.raw(
+                    "id, status, device_id, opening_float, opened_at, trading_day_id, service_no, " +
+                        "trading_days!inner(business_date)",
+                ),
+            ) {
+                filter { eq("status", "open") }
+                order("opened_at", io.github.jan.supabase.postgrest.query.Order.ASCENDING)
+            }
+            .decodeList<OpenTillRow>()
+            .map { r ->
+                CashSessionDto(
+                    id = r.id, status = r.status, deviceId = r.deviceId, openingFloat = r.openingFloat,
+                    openedAt = r.openedAt, tradingDayId = r.tradingDayId, serviceNo = r.serviceNo,
+                ) to r.tradingDays.businessDate
+            }
 }
+
+@Serializable internal data class OpenTillRow(
+    val id: String,
+    val status: String,
+    @kotlinx.serialization.SerialName("device_id") val deviceId: String? = null,
+    @kotlinx.serialization.SerialName("opening_float") val openingFloat: FlexDouble = 0.0,
+    @kotlinx.serialization.SerialName("opened_at") val openedAt: String? = null,
+    @kotlinx.serialization.SerialName("trading_day_id") val tradingDayId: String? = null,
+    @kotlinx.serialization.SerialName("service_no") val serviceNo: Int? = null,
+    @kotlinx.serialization.SerialName("trading_days") val tradingDays: OpenTillDay,
+)
+
+@Serializable internal data class OpenTillDay(
+    @kotlinx.serialization.SerialName("business_date") val businessDate: String,
+)
 
 @Serializable internal data class JobChecklistRow(val id: String, val checklist: List<ChecklistItemDto> = emptyList())

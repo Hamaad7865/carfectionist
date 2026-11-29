@@ -114,7 +114,40 @@ data class TillUiState(
     val emailTo: String = "",
     val emailBusy: Boolean = false,
     val emailResult: String? = null,         // "Sent" or an error
+    // ── yesterday's till, left open ─────────────────────────────────────────
+    val stale: CashSessionDto? = null,       // an earlier day's till blocking today's open
+    val staleLabel: String? = null,          // "Sun 22 Nov on the web back office"
+    val sessionStaleLabel: String? = null,   // non-null = the till on screen IS an earlier day's
 )
+
+/**
+ * Is this the refusal a stale till causes — yesterday's drawer was never counted, so the
+ * server will not open today's? Matches `open_cash_session` / `back_office_till`
+ * (20261001000010): "yesterday's till is still open — count and close it on the terminal
+ * first". The fix is the "Count and close" button, so only this wording earns it.
+ */
+internal fun isStaleTillRefusal(error: String?): Boolean =
+    error != null &&
+        error.contains("till is still open", ignoreCase = true) &&
+        error.contains("yesterday", ignoreCase = true)
+
+/**
+ * Where and when a stale till was opened, in the shop's words: "Sun 22 Nov on the web
+ * back office". [businessDate] is the trading day's ISO date ("2026-11-22").
+ */
+internal fun staleTillLabel(businessDate: String, deviceId: String?, thisDevice: String?): String {
+    val day = runCatching {
+        java.time.LocalDate.parse(businessDate)
+            .format(java.time.format.DateTimeFormatter.ofPattern("EEE d MMM", java.util.Locale.ENGLISH))
+    }.getOrDefault(businessDate)
+    val where = when {
+        deviceId.isNullOrBlank() -> null
+        deviceId == "back-office" -> "the web back office"
+        deviceId == thisDevice -> "this tablet"
+        else -> "tablet $deviceId"
+    }
+    return if (where == null) day else "$day on $where"
+}
 
 /**
  * Which trading day "also seal the day" closes: the day of the Z that `close_service` just
@@ -183,7 +216,19 @@ class TillViewModel @Inject constructor(
         _s.value = _s.value.copy(loading = true)
         runCatching { till.openSession() }
             .onSuccess { sess ->
-                _s.value = TillUiState(loading = false, session = sess, z = z, notice = notice)
+                // An earlier day's till, left open: either it IS the till on screen (this
+                // tablet's own, found by the device fallback) or, when nothing is open, it is
+                // what will make "Open till" refuse. Offline this lookup fails — show nothing.
+                val stale = runCatching { till.staleTills() }.getOrDefault(emptyList())
+                val me = runCatching { session.deviceId() }.getOrNull()
+                val own = sess?.let { s -> stale.firstOrNull { it.first.id == s.id } }
+                val blocking = if (sess == null) stale.firstOrNull() else null
+                _s.value = TillUiState(
+                    loading = false, session = sess, z = z, notice = notice,
+                    stale = blocking?.first,
+                    staleLabel = blocking?.let { (t, d) -> staleTillLabel(d, t.deviceId, me) },
+                    sessionStaleLabel = own?.let { (t, d) -> staleTillLabel(d, t.deviceId, me) },
+                )
                 // The system already knows what the drawer should hold, so fetch it NOW rather
                 // than on the way into the close dialog — the count field is on this screen.
                 sess?.id?.let { id ->
@@ -221,9 +266,36 @@ class TillViewModel @Inject constructor(
                                 } else _s.value = _s.value.copy(busy = false, error = e.uiMessage())
                             }
                             .onFailure { _s.value = _s.value.copy(busy = false, error = e.uiMessage()) }
+                    } else if (isStaleTillRefusal(e.uiMessage())) {
+                        // Yesterday's drawer is still open somewhere. Find it so the cashier
+                        // can count and close it right here instead of hitting a dead end.
+                        val found = runCatching { till.staleTills() }.getOrDefault(emptyList()).firstOrNull()
+                        val me = runCatching { session.deviceId() }.getOrNull()
+                        _s.value = _s.value.copy(
+                            busy = false,
+                            error = if (found == null) e.uiMessage() else null,
+                            stale = found?.first,
+                            staleLabel = found?.let { (t, d) -> staleTillLabel(d, t.deviceId, me) },
+                        )
                     } else _s.value = _s.value.copy(busy = false, error = e.uiMessage())
                 }
         }
+    }
+
+    /**
+     * Count and close yesterday's till from this tablet. The stale session goes on screen as
+     * the till being closed — in this screen's state only, never into [TillRepository.current],
+     * so the counter cannot sell on it — and the normal close (check register, close service
+     * or day, Z) runs against it. close_service takes any device's till; after the Z, reload
+     * lands on "Open till" (or on the next stale till, if there was more than one).
+     */
+    fun countStaleTill() {
+        val st = _s.value.stale ?: return
+        _s.value = _s.value.copy(
+            session = st, sessionStaleLabel = _s.value.staleLabel,
+            stale = null, staleLabel = null, error = null,
+        )
+        beginClose()
     }
 
     fun openReopenPrompt() { _s.value = _s.value.copy(reopenOpen = true, reopenError = null) }
@@ -512,6 +584,21 @@ fun TillScreen(
                         }
                     }
                 }
+                s.session == null && s.stale != null -> {
+                    // Opening today's till would only refuse: the earlier drawer was never
+                    // counted. Put the way out right here.
+                    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Text("Yesterday's till is still open", color = Warning, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            "The till opened ${s.staleLabel ?: "on an earlier day"} was never counted. " +
+                                "Count the drawer and close it — its sales stay on that day's Z — then open today's till.",
+                            color = TextSecondary, fontSize = 13.sp,
+                        )
+                        Field2("Opening float", formatMUR((s.stale!!.openingFloat * 100).toLong()))
+                        s.error?.let { Text(it, color = Danger, fontSize = 13.sp) }
+                        BigButton(if (s.busy) "Working…" else "Count and close yesterday's till", enabled = !s.busy) { viewModel.countStaleTill() }
+                    }
+                }
                 s.session == null -> {
                     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                         Text("Till is closed", color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
@@ -537,10 +624,21 @@ fun TillScreen(
                     // A recorded cash-out clears its own fields for the next one.
                     LaunchedEffect(s.cashOutDone) { if (s.cashOutDone > 0) { outAmount = ""; outReason = "" } }
                     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                        Text("Till is OPEN", color = Success, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
+                        val staleLabel = s.sessionStaleLabel
+                        if (staleLabel != null) {
+                            Text("YESTERDAY'S TILL — STILL OPEN", color = Warning, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
+                            Text(
+                                "Opened $staleLabel. Count the drawer and close it, then open today's till.",
+                                color = TextSecondary, fontSize = 13.sp,
+                            )
+                        } else {
+                            Text("Till is OPEN", color = Success, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
+                        }
                         Field2("Opening float", formatMUR((sess.openingFloat * 100).toLong()))
                         sess.openedAt?.let { Field2("Opened", it.take(16).replace("T", " ")) }
 
+                        // Cash out belongs on today's drawer, not on one being counted for yesterday.
+                        if (staleLabel == null) {
                         Spacer(Modifier.height(4.dp))
                         Text("DISBURSEMENT", color = TextMuted, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
                         Text("Take cash from the drawer for a small purchase — it comes off the expected count.", color = TextSecondary, fontSize = 13.sp)
@@ -551,6 +649,7 @@ fun TillScreen(
                         s.cashOutError?.let { Text(it, color = Danger, fontSize = 13.sp) }
                         s.notice?.let { Text(it, color = Success, fontSize = 13.sp) }
                         MinorButton(if (s.busy) "Working…" else "Take cash out", enabled = !s.busy) { viewModel.cashOut(outAmount, outReason) }
+                        }
 
                         Spacer(Modifier.height(4.dp))
                         Text("Close the till by counting the cash drawer:", color = TextSecondary, fontSize = 13.sp)
