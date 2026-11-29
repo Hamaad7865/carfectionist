@@ -57,4 +57,12 @@ class CompanySplitTest {
     @Test fun `no companies known - no parts, the screen stays as it was`() {
         assertEquals(0, splitByCompany(listOf(line(100_000)), { null }, emptyList()).size)
     }
+
+    @Test fun `the other company's quote finds the visit's one job through the group`() = kotlinx.coroutines.runBlocking {
+        val jobs = mapOf("q-tyres" to listOf("job-1"))
+        val fetch: suspend (String) -> List<String> = { jobs[it].orEmpty() }
+        assertEquals(listOf("job-1"), jobsForQuoteOrVisit("q-tyres", "q-tyres", fetch))
+        assertEquals(listOf("job-1"), jobsForQuoteOrVisit("q-services", "q-tyres", fetch))
+        assertEquals(emptyList<String>(), jobsForQuoteOrVisit("q-services", null, fetch))
+    }
 }

@@ -92,3 +92,10 @@ fun splitByCompany(
 }
 
 fun combinedTotalCents(parts: List<CompanyPart>): Long = parts.sumOf { it.totals.totalCents }
+
+/**
+ * The job cards a quote produced. A split visit opens ONE job, from its first company's quote
+ * (the group id, app.quote_pair_job) — so the other company's quote finds it through [groupId].
+ */
+suspend fun <T> jobsForQuoteOrVisit(quoteId: String, groupId: String?, fetch: suspend (String) -> List<T>): List<T> =
+    fetch(quoteId).ifEmpty { groupId?.takeIf { it != quoteId }?.let { fetch(it) } ?: emptyList() }

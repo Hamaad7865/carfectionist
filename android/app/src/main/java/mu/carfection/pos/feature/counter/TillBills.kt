@@ -57,10 +57,18 @@ data class TillBill(
 
 fun companyName(c: CompanyDto): String = c.tradingName?.trim()?.takeIf { it.isNotEmpty() } ?: c.legalName
 
-/** Which company sells a line: the product's own, else the shop's main company — the rule the
- *  database stamps lines with (app.lines_stamp_entity). An ad-hoc line has no product: main. */
-fun companyIdOf(line: CartLine, companies: List<CompanyDto>): String? =
-    companyIdOfProduct(line.product.legalEntityId, companies)
+/**
+ * Which company sells a line — the rule the database stamps lines with (app.lines_stamp_entity):
+ * the product's own, else the shop's main company. A hand-typed line has no product: it goes to
+ * the company the DRAFT is stored under when it is saved — the main one for a sale never saved,
+ * but after a refused attempt the draft keeps the company that save left on it
+ * (app.draft_follows_lines: a services-only cart moves it to the services company), and the
+ * retry, same key and same draft, stamps the typed line there. [draftCompanyId] is that
+ * company; the quote screen follows the same rule (feature/quote/CompanySplit.lineCompanyId).
+ */
+fun companyIdOf(line: CartLine, companies: List<CompanyDto>, draftCompanyId: String? = null): String? =
+    if (line.isAdhoc && draftCompanyId != null && companies.any { it.id == draftCompanyId }) draftCompanyId
+    else companyIdOfProduct(line.product.legalEntityId, companies)
 
 /** The same rule from a product's own company (null: an ad-hoc line or a product of the main one). */
 fun companyIdOfProduct(productCompanyId: String?, companies: List<CompanyDto>): String? {
@@ -99,9 +107,11 @@ fun tillBills(
     companies: List<CompanyDto>,
     discs: Map<String, CompanyDisc>,
     carwashPct: Double,
+    /** See [companyIdOf]. */
+    draftCompanyId: String? = null,
 ): List<TillBill> {
     if (cart.isEmpty() || companies.isEmpty()) return emptyList()
-    val byCompany = cart.indices.groupBy { companyIdOf(cart[it], companies) }
+    val byCompany = cart.indices.groupBy { companyIdOf(cart[it], companies, draftCompanyId) }
     return companies.mapNotNull { co ->
         val idx = byCompany[co.id].orEmpty()
         if (idx.isEmpty()) return@mapNotNull null

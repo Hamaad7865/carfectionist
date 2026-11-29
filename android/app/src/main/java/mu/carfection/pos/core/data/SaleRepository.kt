@@ -412,6 +412,13 @@ class SaleRepository @Inject constructor(
     private val api: PosApi,
     private val catalog: CatalogRepository,
 ) {
+    /** Draft id → the company its last save left on it (see TillBills.companyIdOf). Memory only:
+     *  it matters for a retry of the sale on screen, under the same key. */
+    private val draftCompanies = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    /** The company the last save of this sale's draft left on it, or null (never saved / the main). */
+    fun draftCompanyOf(saleKey: String): String? = draftCompanies[draftIdFor(saleKey)]
+
     companion object {
         /**
          * The deterministic draft/invoice id a counter sale will be issued under, derived
@@ -645,7 +652,10 @@ class SaleRepository @Inject constructor(
         // this very draft and only the response was lost — fall through to the issue
         // replay, which returns that same document under "$saleKey:issue".
         val draft = try {
-            api.saveDraft(doc, lines)
+            api.saveDraft(doc, lines).also { saved ->
+                // Where a hand-typed line lands if this sale is retried (TillBills.companyIdOf).
+                if (saved.legalEntityId != null) draftCompanies[draftId] = saved.legalEntityId else draftCompanies.remove(draftId)
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

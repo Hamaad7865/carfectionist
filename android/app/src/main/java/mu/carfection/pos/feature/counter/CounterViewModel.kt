@@ -109,6 +109,10 @@ data class CounterUiState(
     val allocation: String = "proportional",
     // The sale as one bill per company — recomputed with the cart (withCart).
     val tillBills: List<TillBill> = emptyList(),
+    // The company an earlier save of THIS sale's draft left on it (a refused attempt, then
+    // retried under the same key) — where the database stamps a hand-typed line next time.
+    // Null for a sale never saved: the main company, as a fresh draft is stamped.
+    val draftCompanyId: String? = null,
     // Priced by the DB's OWN discount arithmetic, so the footer, the pay panel and the slip all
     // read one figure and it is the figure the server will store.
     val docTotals: DocDiscountTotals = computeDocTotals(emptyList(), null, 0.0, 0),
@@ -614,12 +618,14 @@ internal fun CounterUiState.withCart(cart: List<CartLine>): CounterUiState {
         copy(
             basketMode = DiscountMode.PCT, basketText = "", discountReason = "", approvedMaxCents = null, overrideOpen = false,
             companyDiscs = emptyMap(), discFocus = null, allocation = "proportional",
+            // An emptied cart ends the ticket and its draft (the sale key rotates with it).
+            draftCompanyId = null,
         )
     else this
     val priced = s.copy(cart = cart, error = null)
     if (priced.several) {
         // One bill per company, each with its own discount; the footer reads their sum.
-        val bills = tillBills(cart, priced.companies, priced.companyDiscs, priced.carwashPct)
+        val bills = tillBills(cart, priced.companies, priced.companyDiscs, priced.carwashPct, priced.draftCompanyId)
         return priced.copy(tillBills = bills, docTotals = combinedTotals(cart, bills))
     }
     return priced.copy(tillBills = emptyList(),
@@ -655,6 +661,17 @@ internal fun CounterUiState.withBasket(mode: DiscountMode, text: String): Counte
  * Where a settle died decides whether the cashier may keep editing. Anything before
  * `issue_document` has committed nothing that costs money, so the basket stays live.
  */
+/**
+ * Re-group the bills under the company a save of this sale's draft left ([TillBills.companyIdOf]).
+ * Touches nothing else — the error a failed attempt just set stays on screen.
+ */
+internal fun CounterUiState.withDraftCompany(companyId: String?): CounterUiState {
+    if (companyId == draftCompanyId) return this
+    if (!several || cart.isEmpty()) return copy(draftCompanyId = companyId)
+    val bills = tillBills(cart, companies, companyDiscs, carwashPct, companyId)
+    return copy(draftCompanyId = companyId, tillBills = bills, docTotals = combinedTotals(cart, bills))
+}
+
 internal fun CounterUiState.withSettleFailure(e: Throwable): CounterUiState = when (e) {
     // Retrying is the safe act: the payment may in fact have committed, and re-sending the same
     // request replays it. Cancelling instead would hide a settled invoice and re-ring the sale.
@@ -1292,7 +1309,8 @@ class CounterViewModel @Inject constructor(
         // Starting a new collection would rotate saleKey and abandon an in-flight settle.
         if (frozenBySettle()) return
         saleKey = UUID.randomUUID().toString()
-        local.value = local.value.copy(
+        // A new key is a new draft, which no save has stamped a company on yet.
+        local.value = local.value.withDraftCompany(null).copy(
             collect = bill, padOpen = true, method = PayMethod.CASH,
             collectLines = emptyList(), collectJob = null, collectDetailFailed = false, collectSourceNumber = null,
             // An issued bill of a checkout group may have a sister bill (the other company's):
@@ -1554,7 +1572,7 @@ class CounterViewModel @Inject constructor(
                 )
                 loadLists()
             } catch (e: Exception) {
-                local.value = local.value.withSettleFailure(e)
+                local.value = local.value.withSettleFailure(e).withDraftCompany(sales.draftCompanyOf(saleKey))
             }
         }
     }
@@ -1858,7 +1876,7 @@ class CounterViewModel @Inject constructor(
     /** Why — required once the discount reaches into a carwash allowance (Allowance.kt). */
     fun setDiscountReason(t: String) {
         val s = local.value
-        if (s.several) { local.value = s.withCompanyDisc(recheck = false) { it.copy(reason = t) }.let { it.copy(tillBills = tillBills(it.cart, it.companies, it.companyDiscs, it.carwashPct)) }; return }
+        if (s.several) { local.value = s.withCompanyDisc(recheck = false) { it.copy(reason = t) }.let { it.copy(tillBills = tillBills(it.cart, it.companies, it.companyDiscs, it.carwashPct, it.draftCompanyId)) }; return }
         local.value = s.copy(discountReason = t)
     }
 
@@ -2366,7 +2384,7 @@ class CounterViewModel @Inject constructor(
                 }
                 local.value = local.value.copy(busy = false, padOpen = false, done = result, receipt = receipt, moreReceipts = emptyList(), pendingSettle = null)
             } catch (e: Exception) {
-                local.value = local.value.withSettleFailure(e)
+                local.value = local.value.withSettleFailure(e).withDraftCompany(sales.draftCompanyOf(saleKey))
             }
         }
     }

@@ -82,6 +82,14 @@ sealed interface DepositOffer {
 }
 
 /**
+ * A visit quoted one quote per company takes its deposit in the back office for now — the quote
+ * screen's own rule (QuoteViewModel.splitBlockReason), same words. The job card used to raise and
+ * issue the visit's bill for a deposit anyway, behind the quote screen's back.
+ */
+const val SPLIT_VISIT_DEPOSIT =
+    "A deposit on a visit billed per company is taken in the back office for now."
+
+/**
  * Whether — and how — the job card offers to take a deposit.
  *
  * The agreed-at-signing case is unchanged ([showDepositButton]). Beyond it, a car booked
@@ -92,7 +100,15 @@ sealed interface DepositOffer {
  * issued (a job with no quote has nothing priced to bill), or opening the standing bill
  * while money is still owed on it. Pulled out so the rule can be tested without a ViewModel.
  */
-fun depositOffer(status: String, sourceQuoteId: String?, depositCents: Long, invoices: List<FlowInvoiceRefDto>): DepositOffer? {
+fun depositOffer(
+    status: String,
+    sourceQuoteId: String?,
+    depositCents: Long,
+    invoices: List<FlowInvoiceRefDto>,
+    /** The job's quote is one of a visit's per-company quotes ([SPLIT_VISIT_DEPOSIT]). */
+    splitVisit: Boolean = false,
+): DepositOffer? {
+    if (splitVisit) return null
     val live = invoices.filter { it.docType == "invoice" && it.status != "void" && it.status != "draft" }
     if (sourceQuoteId != null && showDepositButton(depositCents, live.isNotEmpty())) return DepositOffer.Agreed(depositCents)
     if (status != "scheduled" && status != "in_progress") return null
@@ -418,6 +434,7 @@ class JobsViewModel @Inject constructor(
         val s0 = _s.value
         val job = active(s0) ?: return
         val quoteId = job.sourceQuoteId ?: run { note("This job has no quote"); return }
+        if (job.sourceQuote?.checkoutGroupId != null) { note(SPLIT_VISIT_DEPOSIT); return }
         val deposit = job.sourceQuote?.depositDue
             ?.let { runCatching { rupeesToCents(it) }.getOrDefault(0) }
             .takeIf { (it ?: 0) > 0 }
@@ -457,6 +474,7 @@ class JobsViewModel @Inject constructor(
         val s0 = _s.value
         val job = active(s0) ?: return
         val agreed: Long = job.sourceQuote?.depositDue?.let { runCatching { rupeesToCents(it) }.getOrDefault(0L) } ?: 0L
+        if (job.sourceQuote?.checkoutGroupId != null) { note(SPLIT_VISIT_DEPOSIT); return }
         when (val offer = depositOffer(job.status, job.sourceQuoteId, agreed, job.invoices)) {
             null -> note("Nothing to take a deposit on — this job has no bill or quote")
             is DepositOffer.Agreed -> raiseDepositBill()

@@ -303,6 +303,9 @@ data class FlowQuoteRefDto(
     // deposit button) and the till list (the "deposit agreed" hint); omitted
     // embeds decode 0 and behave as "none agreed".
     @SerialName("deposit_due") val depositDue: FlexDouble = 0.0,
+    // Set on a visit quoted one quote per company (issue_checkout). Asked for by the jobs
+    // board, whose deposit buttons stand down for such a visit; other embeds decode null.
+    @SerialName("checkout_group_id") val checkoutGroupId: String? = null,
 )
 
 @Serializable
@@ -848,6 +851,8 @@ data class DocumentDto(
     @SerialName("doc_type") val docType: String,
     @SerialName("total_incl") val totalIncl: FlexDouble = 0.0,
     @SerialName("amount_paid") val amountPaid: FlexDouble = 0.0,
+    // The company the row is stored under (save_draft returns it after draft_follows_lines ran).
+    @SerialName("legal_entity_id") val legalEntityId: String? = null,
 )
 
 /** One invoice of a two-company sale, as issue_checkout returns it (a documents row). */

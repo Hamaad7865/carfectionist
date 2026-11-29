@@ -70,4 +70,11 @@ class JobsDepositTest {
             assertNull(st, depositOffer(st, "q1", 0, listOf(bill("issued"))))
         }
     }
+
+    @Test
+    fun `a visit billed per company offers no deposit on the job card - same rule as its quote`() {
+        assertNull(depositOffer("scheduled", "q-tyres", 41200, emptyList(), splitVisit = true))
+        assertNull(depositOffer("scheduled", "q-tyres", 0, emptyList(), splitVisit = true))
+        assertNull(depositOffer("in_progress", "q-tyres", 0, listOf(bill("issued")), splitVisit = true))
+    }
 }

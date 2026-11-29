@@ -194,4 +194,20 @@ class TillBillsTest {
         assertEquals("percent", s.orderDiscountKind)
         assertEquals("10", s.discText)
     }
+
+    @Test fun `a typed line goes where the draft is stored - main for a new sale, the saved company on a retry`() {
+        val align = CartLine(product("align", 80_000, services.id, vat = 0.0, kind = "service"), qty = 1.0)
+        val typed = CartLine(product(CartLine.ADHOC_PREFIX + "valve", 5_000, null, kind = "adhoc"), qty = 1.0)
+        val cart = listOf(align, typed)
+        // Never saved: the database stamps it with the main company, as the till always showed.
+        assertEquals(listOf(listOf(1), listOf(0)), tillBills(cart, companies, emptyMap(), 30.0).map { it.lineIndexes })
+        // A services-only attempt was refused, then a valve was typed in: same draft, which the
+        // first save moved to the services company — the typed line bills there.
+        val retry = tillBills(cart, companies, emptyMap(), 30.0, draftCompanyId = services.id)
+        assertEquals(listOf(services.id), retry.map { it.company.id })
+        assertEquals(listOf(0, 1), retry.single().lineIndexes)
+        // A catalogue line never moves with the draft; an unknown company is ignored.
+        assertEquals(services.id, companyIdOf(align, companies, draftCompanyId = tyres.id))
+        assertEquals(tyres.id, companyIdOf(typed, companies, draftCompanyId = "gone"))
+    }
 }

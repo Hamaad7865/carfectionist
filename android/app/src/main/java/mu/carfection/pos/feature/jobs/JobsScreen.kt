@@ -597,7 +597,7 @@ private fun JobDetailSheet(
                 // another day can also leave a deposit nobody agreed — then the button
                 // raises the bill (or opens the standing one) for the cashier to type it.
                 val depositCents = runCatching { rupeesToCents(j.sourceQuote?.depositDue ?: 0.0) }.getOrDefault(0)
-                when (val offer = mu.carfection.pos.feature.jobs.depositOffer(j.status, j.sourceQuoteId, depositCents, j.invoices)) {
+                when (val offer = mu.carfection.pos.feature.jobs.depositOffer(j.status, j.sourceQuoteId, depositCents, j.invoices, splitVisit = j.sourceQuote?.checkoutGroupId != null)) {
                     null -> Unit
                     is DepositOffer.Agreed -> {
                         Box(

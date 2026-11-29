@@ -295,8 +295,15 @@ fun shouldFirePendingBill(pendingArmed: Boolean, armedQuoteId: String?, openQuot
  * open before it, so a new draft listed the last visit's quotes under "This visit" (their
  * "open →" led to the old quote), counted them on Send, refused billing as a split visit,
  * and put a hand-typed line under the last quote's company.
+ *
+ * Nor does it hold the last quote's OWNER APPROVAL: an approval names one document. A quote
+ * started from reception kept it, so the builder let a discount through that the database then
+ * refused — after the customer had signed (newQuote and openQuote already cleared it).
  */
-internal fun QuoteState.withoutLastVisit(): QuoteState = copy(docCompanyId = null, checkoutGroupId = null)
+internal fun QuoteState.withoutLastVisit(): QuoteState = copy(
+    docCompanyId = null, checkoutGroupId = null,
+    overrideTarget = null, approvedMaxCents = null, askOwnerBusy = false,
+)
 
 /**
  * The picked customer's contact as the server has it, for the Send pop-up: an email or mobile
@@ -2183,7 +2190,10 @@ class QuoteViewModel @Inject constructor(
     }
 
     private fun loadQuoteJobs(quoteId: String) = viewModelScope.launch {
-        val rows = api.fetchJobsForQuote(quoteId)
+        // A split visit has ONE job, opened from its first quote (the group id) — the other
+        // company's quote owns none of its own, so read the visit's job through the group.
+        val group = _s.value.checkoutGroupId?.takeIf { _s.value.quoteId == quoteId && it != quoteId }
+        val rows = jobsForQuoteOrVisit(quoteId, group, api::fetchJobsForQuote)
         if (rows.isEmpty()) return@launch
         _s.update { st ->
             if (st.quoteId != quoteId) st
@@ -2322,6 +2332,8 @@ class QuoteViewModel @Inject constructor(
             // failed, or another device): saving would write the cart over the issued quote and
             // the split below would be refused — "only a draft can be split by company".
             staleDraftRow(s)?.let { stopOnStale(it); return@launch }
+            // Split one quote per company on the way to signing (see [reopenAfterSplit]).
+            var splitDone = false
             runCatching {
                 // The signature uploads first — if it can't be stored, nothing is accepted.
                 val sigPath = signaturePng?.let {
@@ -2339,7 +2351,9 @@ class QuoteViewModel @Inject constructor(
                 // number ONE quote spanning both. The accept below then covers the whole visit.
                 val quoteId =
                     if (splitBeforeAccept(draftCheck(s.status, s.amending, serverStatus = null), s.status, spansCompanies(s)))
-                        api.issueQuoteAcrossCompanies(savedId, "quote-accept:$savedId").firstOrNull() ?: savedId
+                        api.issueQuoteAcrossCompanies(savedId, "quote-accept:$savedId")
+                            .also { ids -> splitDone = ids.size > 1 }
+                            .firstOrNull() ?: savedId
                     else savedId
                 // Signed, but the work is not starting today — no job, no card on the board.
                 // "Create job" on this quote raises it whenever the customer comes back.
@@ -2488,7 +2502,7 @@ class QuoteViewModel @Inject constructor(
                     )
                 }
                 // Three cars accepted means three cards; the screen offers each one.
-                loadQuoteJobs(quoteId)
+                if (splitDone) reopenAfterSplit(quoteId) else loadQuoteJobs(quoteId)
             }.onFailure { e -> _s.update { it.copy(busy = false, error = e.uiMessage()) } }
         }
     }
@@ -2901,6 +2915,34 @@ class QuoteViewModel @Inject constructor(
         openQuote(row)
         _s.update(after)
         loadQuotes()
+    }
+
+    /**
+     * Accept just split the visit one quote per company and signed it. The screen still holds
+     * EVERY company's lines, now under the first company's quote alone — so Revise → save wrote
+     * the other company's lines onto that quote too, and the visit's bill charged them twice
+     * (TTQ-00012 took TSQ-00014's alignment: Rs 6,085 for Rs 5,285 of work, reproduced on the
+     * TEST tyre sandbox, rolled back). And with no group id on screen, a resend went out as the
+     * first company's quote only. Reload it as the server holds it — its own lines, the visit's
+     * group, the quote list — keeping what the accept itself said. Sending already does this.
+     */
+    private fun reopenAfterSplit(quoteId: String) = viewModelScope.launch {
+        val row = serverQuote(quoteId) ?: serverQuote(quoteId)
+        val now = _s.value
+        if (now.quoteId != quoteId || now.mode != QuoteMode.BUILDER) return@launch
+        if (row == null) {
+            // Unreadable for now: at least fence the visit, and say how to get the true lines.
+            _s.update { it.copy(checkoutGroupId = quoteId, error = "Signed. Reopen this quote from the list before changing it.") }
+            loadQuotes()
+            return@launch
+        }
+        reopenFromServer(row) { st ->
+            st.copy(
+                createdJobId = now.createdJobId, jobId = now.jobId ?: st.jobId,
+                depositPending = now.depositPending, createdInvoiceRef = now.createdInvoiceRef,
+                signed = now.signed || st.signed,
+            )
+        }
     }
 
     /** Stop an action on a stale draft: nothing is saved, the quote is reloaded, the operator is told. */

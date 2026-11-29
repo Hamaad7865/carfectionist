@@ -1,5 +1,6 @@
 package mu.carfection.pos.feature.quote
 
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Test
 
@@ -13,7 +14,10 @@ import org.junit.Test
  */
 class NewQuoteForgetsVisitTest {
 
-    private val afterASplitVisit = QuoteState(docCompanyId = "company-a", checkoutGroupId = "visit-1")
+    private val afterASplitVisit = QuoteState(
+        docCompanyId = "company-a", checkoutGroupId = "visit-1",
+        overrideTarget = "quote-a", approvedMaxCents = 50_000, askOwnerBusy = true,
+    )
 
     @Test
     fun `a new quote is in no visit yet`() {
@@ -23,5 +27,13 @@ class NewQuoteForgetsVisitTest {
     @Test
     fun `a new quote is stored under no company yet - a typed line must not go to the last quote's company`() {
         assertNull(afterASplitVisit.withoutLastVisit().docCompanyId)
+    }
+
+    @Test
+    fun `a new quote - from intake too - carries no owner approval taken for the last quote`() {
+        val fresh = afterASplitVisit.withoutLastVisit()
+        assertNull(fresh.approvedMaxCents)
+        assertNull(fresh.overrideTarget)
+        assertFalse(fresh.askOwnerBusy)
     }
 }
