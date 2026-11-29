@@ -61,4 +61,31 @@ class CheckoutIssueTest {
         )
         assertEquals(listOf("TTINV-1", "TSINV-1"), inCompanyOrder(bills, companies).map { it.number })
     }
+
+    // The TEST tyre sandbox repro (rolled back, 2026-11-30): 4 x TEST Tyre 175/65 R14 at Rs 2,600
+    // net + 15% VAT, one tyre fitting at Rs 150 (services: no VAT), Rs 100 off the tyre quote.
+    // The draft's own total said Rs 12,110.00; issued, the bills owed TTINV 11,860 + TSINV 150.
+    private val visit = listOf(
+        DraftSplitLineDto(legalEntityId = tyres, qty = 4.0, unitPrice = 2600.0, vatRate = 15.0),
+        DraftSplitLineDto(legalEntityId = services, qty = 1.0, unitPrice = 150.0, vatRate = 0.0),
+    )
+
+    @Test fun `a split visit's draft is due what its bills will owe, each quote's discount off`() {
+        val due = splitVisitDueCents(visit, listOf(tyres, services), listOf(CompanyDiscountSpec(tyres, "amount", 100.0, "loyal")))
+        assertEquals(1_201_000L, due) // Rs 12,010.00 — the figure the database issued
+        val pct = splitVisitDueCents(visit, listOf(tyres, services), listOf(CompanyDiscountSpec(services, "percent", 10.0, null)))
+        assertEquals(1_196_000L + 13_500L, pct) // tyres untouched (Rs 11,960), fitting 10% off (Rs 135)
+    }
+
+    @Test fun `no preview when the draft's own total already is the figure`() {
+        val off = listOf(CompanyDiscountSpec(tyres, "amount", 100.0, null))
+        assertEquals(null, splitVisitDueCents(visit, listOf(tyres), off)) // one company: issue_document
+        assertEquals(null, splitVisitDueCents(visit, listOf(tyres, services), emptyList())) // nothing stored
+        assertEquals(null, splitVisitDueCents(emptyList(), listOf(tyres, services), off))
+    }
+
+    @Test fun `a line stamped outside the plan goes on the first bill`() {
+        val stray = visit + DraftSplitLineDto(legalEntityId = null, qty = 1.0, unitPrice = 100.0, vatRate = 15.0)
+        assertEquals(1_201_000L + 11_500L, splitVisitDueCents(stray, listOf(tyres, services), listOf(CompanyDiscountSpec(tyres, "amount", 100.0, null))))
+    }
 }

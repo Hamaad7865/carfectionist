@@ -1392,6 +1392,24 @@ class PosApi @Inject constructor(private val client: SupabaseClient) {
     }
 
     /** The companies a draft's split will bill, in company order (checkout_document_ids). */
+    /**
+     * What a split visit's draft bill will owe once issued (each quote's discount applied), less
+     * anything already paid — or null when the draft's own total already says it. See
+     * [splitVisitDueCents]. Throws on a failed read: the pad stays shut rather than charge a guess.
+     */
+    suspend fun fetchSplitVisitDueCents(draftId: String): Long? {
+        val row = client.postgrest.from("documents")
+            .select(Columns.raw("status, amount_paid, template_overrides, document_lines(legal_entity_id, qty, unit_price, vat_rate, discount_kind, discount_pct, discount_amount, price_includes_vat)")) {
+                filter { eq("id", draftId) }
+            }
+            .decodeList<DraftSplitDto>()
+            .firstOrNull() ?: return null
+        if (row.status != "draft") return null
+        val plan = checkoutPlan(draftId)
+        val due = splitVisitDueCents(row.lines, plan, checkoutDiscountsFrom(row.templateOverrides, plan)) ?: return null
+        return (due - mu.carfection.pos.core.money.rupeesToCents(row.amountPaid)).coerceAtLeast(0)
+    }
+
     private suspend fun checkoutPlan(documentId: String): List<String> =
         client.postgrest.rpc("checkout_document_ids", buildJsonObject { put("p_document_id", documentId) })
             .decodeList<JsonObject>()

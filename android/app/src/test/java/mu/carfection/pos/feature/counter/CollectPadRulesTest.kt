@@ -73,4 +73,13 @@ class CollectPadRulesTest {
     fun `an abandoned back-office draft stays shut`() {
         assertNotNull(collectPadBlockReason(bill(status = "draft", jobId = null, sourceDocumentId = null)))
     }
+
+    // The pad records nothing until it has read what it needs: a split visit's draft may owe
+    // less than its own total (each quote's discount), and an issued group bill may have a sister.
+    @Test fun `a draft at a shop with several companies waits for its split figure`() {
+        org.junit.Assert.assertTrue(collectReadPending(bill(status = "draft"), several = true))
+        org.junit.Assert.assertFalse(collectReadPending(bill(status = "draft"), several = false))
+        org.junit.Assert.assertFalse(collectReadPending(bill(status = "issued"), several = true))
+        org.junit.Assert.assertTrue(collectReadPending(bill(status = "issued").copy(checkoutGroupId = "g"), several = true))
+    }
 }

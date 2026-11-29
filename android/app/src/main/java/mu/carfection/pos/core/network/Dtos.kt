@@ -867,6 +867,31 @@ data class CheckoutBillDto(
     @SerialName("legal_entity_id") val legalEntityId: String? = null,
 )
 
+/**
+ * A split visit's DRAFT bill as issuing it will price it: each line under the company
+ * app.lines_stamp_entity stamped it with, and each quote's own discount in template_overrides
+ * (see CheckoutIssue.splitVisitDueCents).
+ */
+@Serializable
+data class DraftSplitDto(
+    val status: String,
+    @SerialName("amount_paid") val amountPaid: FlexDouble = 0.0,
+    @SerialName("template_overrides") val templateOverrides: JsonElement? = null,
+    @SerialName("document_lines") val lines: List<DraftSplitLineDto> = emptyList(),
+)
+
+@Serializable
+data class DraftSplitLineDto(
+    @SerialName("legal_entity_id") val legalEntityId: String? = null,
+    val qty: FlexDouble = 1.0,
+    @SerialName("unit_price") val unitPrice: FlexDouble = 0.0,
+    @SerialName("vat_rate") val vatRate: FlexDouble = 0.0,
+    @SerialName("discount_kind") val discountKind: String? = null,
+    @SerialName("discount_pct") val discountPct: FlexDouble = 0.0,
+    @SerialName("discount_amount") val discountAmount: FlexDouble = 0.0, // VAT-inclusive, as typed
+    @SerialName("price_includes_vat") val priceIncludesVat: Boolean = false,
+)
+
 /** An issuing company of the shop (legal_entities) — the tyre centre has two, Carfectionist one. */
 @Serializable
 data class CompanyDto(

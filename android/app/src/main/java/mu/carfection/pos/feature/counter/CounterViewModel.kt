@@ -160,6 +160,9 @@ data class CounterUiState(
     // Still asking the server for [collectGroup]: nothing records until it is known, or a payment
     // would land on one company's bill alone.
     val collectGroupPending: Boolean = false,
+    /** A split visit's DRAFT bill: what its bills will owe once issued, each quote's discount
+     *  applied (PosApi.fetchSplitVisitDueCents). Null = the bill's own balance is the figure. */
+    val collectSplitDueCents: Long? = null,
     val paymentAction: TodayPaymentDto? = null, // a tapped PAID TODAY row → reverse / refund
     // Changing HOW a recorded payment was taken (card declined at the terminal after it
     // was rung). methodChangeFor is the row being changed; pick/ref are the new tender.
@@ -268,7 +271,7 @@ data class CounterUiState(
     /** The whole balance the pad COULD settle: an invoice's outstanding, or the cart total. */
     /** The bills the pad is collecting: the sister-bill group, else the one bill. */
     val collectBills: List<OutstandingInvoiceDto> get() = collectGroup.ifEmpty { listOfNotNull(collect) }
-    val dueCents: Long get() = if (collect != null) collectBills.sumOf { rupeesToCents(it.totalIncl) - rupeesToCents(it.amountPaid) } else totals.totalCents
+    val dueCents: Long get() = if (collect != null) collectSplitDueCents ?: collectBills.sumOf { rupeesToCents(it.totalIncl) - rupeesToCents(it.amountPaid) } else totals.totalCents
 
     /** The company a collected bill was issued by (a bill with none is the main company's). */
     fun billCompanyId(b: OutstandingInvoiceDto): String? = companyIdOfProduct(b.legalEntityId, companies)
@@ -551,6 +554,12 @@ fun docKindLabel(docType: String): String = when (docType) {
     "credit_note" -> "credit note"
     else -> docType.replace('_', ' ')
 }
+
+/** Until the pad has read what it needs, nothing records: an issued bill of a checkout group may
+ *  have a sister bill (the other company's), and a draft on a shop with several companies may be
+ *  a split visit whose bills owe less than its own total. */
+internal fun collectReadPending(bill: OutstandingInvoiceDto, several: Boolean): Boolean =
+    if (bill.status == "draft") several else bill.checkoutGroupId != null
 
 /**
  * Why a latched collect request must NOT open the pad, or null when it may.
@@ -1315,7 +1324,8 @@ class CounterViewModel @Inject constructor(
             collectLines = emptyList(), collectJob = null, collectDetailFailed = false, collectSourceNumber = null,
             // An issued bill of a checkout group may have a sister bill (the other company's):
             // the detail load below finds it, and nothing records until it has.
-            collectGroup = emptyList(), collectGroupPending = bill.status != "draft" && bill.checkoutGroupId != null,
+            collectGroup = emptyList(), collectGroupPending = collectReadPending(bill, local.value.several),
+            collectSplitDueCents = null,
             allocation = "proportional",
             // Every bill opens at its full balance — unless a deposit was agreed at signing,
             // which dials the pad in for the cashier, or the job card asked for a deposit
@@ -1354,6 +1364,9 @@ class CounterViewModel @Inject constructor(
                     .sortedBy { b -> order.indexOf(companyIdOfProduct(b.legalEntityId, local.value.companies)).let { if (it < 0) Int.MAX_VALUE else it } }
             }
             val group = groupRead.getOrNull()?.takeIf { g -> g.size > 1 && g.any { it.id == bill.id } }.orEmpty()
+            // A split visit's draft: what its bills will owe once issued with each quote's discount.
+            val splitDueRead = if (bill.status == "draft" && local.value.several) runCatching { api.fetchSplitVisitDueCents(bill.id) }
+            else Result.success(null)
             val billIds = group.map { it.id }.ifEmpty { listOf(bill.id) }
             val fetched = runCatching {
                 billIds.flatMap { id -> api.fetchInvoice(id)?.lines.orEmpty().sortedBy { it.sortOrder } }
@@ -1366,12 +1379,14 @@ class CounterViewModel @Inject constructor(
             local.value = st.copy(
                 collectLines = fetched.getOrDefault(emptyList()),
                 collectJob = job,
-                collectDetailFailed = fetched.isFailure || groupRead.isFailure,
+                collectDetailFailed = fetched.isFailure || groupRead.isFailure || splitDueRead.isFailure,
                 collectSourceNumber = srcNumber,
                 collectGroup = group,
+                collectSplitDueCents = splitDueRead.getOrNull(),
                 // A failed read keeps the pad shut (retry re-reads it): never charge one company's
-                // bill alone when the visit may have two.
-                collectGroupPending = groupRead.isFailure,
+                // bill alone when the visit may have two, nor a split visit's draft at its
+                // undiscounted total (the bills would owe less, and the payment is refused).
+                collectGroupPending = groupRead.isFailure || splitDueRead.isFailure,
             )
         }
     }
@@ -1379,7 +1394,7 @@ class CounterViewModel @Inject constructor(
     /** The item fetch failed (bad connection) — try again for the bill still on the pad. */
     fun retryCollectDetail() {
         val bill = local.value.collect ?: return
-        local.value = local.value.copy(collectDetailFailed = false, collectGroupPending = bill.status != "draft" && bill.checkoutGroupId != null)
+        local.value = local.value.copy(collectDetailFailed = false, collectGroupPending = collectReadPending(bill, local.value.several))
         loadCollectDetail(bill)
     }
 
@@ -1528,6 +1543,7 @@ class CounterViewModel @Inject constructor(
                     sales.collectSplit(
                         bill.id, bill.number, allTenders, s.till?.id, saleKey, needsIssue = bill.status == "draft",
                         group = s.collectGroup.map { it.toSaleBill() }, allocation = s.allocation,
+                        settleInFull = allTenders.sumOf { it.amountCents } >= s.dueCents,
                     )
                 } else {
                     sales.completeSaleSplit(
@@ -1651,6 +1667,7 @@ class CounterViewModel @Inject constructor(
                     needsIssue = bill.status == "draft",
                     group = s.collectGroup.map { it.toSaleBill() },
                     allocation = s.allocation,
+                    settleInFull = !s.isPartPayment,
                 )
                 // A draft that a shop with several companies issued as one invoice per company:
                 // one slip per bill, each under the company that issued it.

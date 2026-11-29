@@ -4,6 +4,9 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import mu.carfection.pos.core.data.CompanyDiscountSpec
+import mu.carfection.pos.core.money.DocLineIn
+import mu.carfection.pos.core.money.computeDocTotals
+import mu.carfection.pos.core.money.rupeesToCents
 
 /*
  * Issuing a draft at a shop with several companies — the tablet twin of the web's
@@ -68,3 +71,47 @@ fun inCompanyOrder(bills: List<CheckoutBillDto>, companies: List<CompanyDto>): L
     val rank = companies.associate { it.id to it.sortOrder }
     return bills.sortedWith(compareBy({ rank[it.legalEntityId] ?: Int.MAX_VALUE }, { it.legalEntityId ?: "" }))
 }
+
+/**
+ * What a split visit's DRAFT bill comes to once it is issued — the figure the Checkout pad must
+ * ask for. Null when the draft's own total already is that figure (one company, or no stored
+ * discount).
+ *
+ * The draft's total_incl leaves the quotes' discounts out: they ride in template_overrides and
+ * only issue_checkout applies them (checkoutDiscountsFrom). A pad that asked for total_incl took
+ * the payment for MORE than the issued bills owe, and record_checkout_payment refused it —
+ * "payment 12110.00 exceeds outstanding balance 12010.00" (TEST tyre sandbox, rolled back,
+ * 2026-11-30). Each company's bill is priced as the database will price it: its own lines (the
+ * company each is stamped with) and its own discount, by the tablet's mirror of the generated
+ * columns ([computeDocTotals], as the counter's tillBills). A preview — the database still
+ * rounds, so a full payment takes the issued bills' own balance (SaleRepository.collectOnInvoice).
+ *
+ * [plan] is the companies the split bills, in company order (checkout_document_ids). A line
+ * stamped with a company outside it goes on the first bill.
+ */
+fun splitVisitDueCents(lines: List<DraftSplitLineDto>, plan: List<String>, discounts: List<CompanyDiscountSpec>): Long? {
+    if (plan.size <= 1 || discounts.isEmpty() || lines.isEmpty()) return null
+    val byCompany = lines.groupBy { l -> l.legalEntityId?.takeIf { it in plan } ?: plan.first() }
+    return plan.sumOf { id ->
+        val own = byCompany[id].orEmpty()
+        if (own.isEmpty()) return@sumOf 0L
+        val d = discounts.firstOrNull { it.legalEntityId == id }
+        computeDocTotals(
+            own.map { it.docLine },
+            orderKind = d?.kind,
+            orderPct = if (d?.kind == "percent") d.value else 0.0,
+            orderAmtInclCents = if (d?.kind == "amount") Math.round(d.value * 100) else 0L,
+        ).totalCents
+    }
+}
+
+private val DraftSplitLineDto.docLine: DocLineIn
+    get() = DocLineIn(
+        qty = qty,
+        unitCents = rupeesToCents(unitPrice),
+        discountKind = if (discountKind == "amount") "amount" else "percent",
+        discountPct = discountPct,
+        discountAmtInclCents = if (discountKind == "amount") rupeesToCents(discountAmount) else 0L,
+        vatRatePct = vatRate,
+        priceInclusive = priceIncludesVat,
+    )

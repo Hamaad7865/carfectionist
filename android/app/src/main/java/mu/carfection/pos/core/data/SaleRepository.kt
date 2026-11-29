@@ -763,6 +763,10 @@ class SaleRepository @Inject constructor(
         return recordTenders(issued.id, issued.number, targetCents = issued.totalCents, tenders, cashSessionId, saleKey, issued.bills)
     }
 
+    /** What just-issued bills still owe, summed — the server's figure, its rounding included. */
+    private fun owedOn(bills: List<mu.carfection.pos.core.network.CheckoutBillDto>): Long =
+        bills.sumOf { (rupeesToCents(it.totalIncl) - rupeesToCents(it.amountPaid)).coerceAtLeast(0) }
+
     /** A replayed insert of a client-minted id collides with itself: that is success, not failure. */
     private fun isDuplicateKey(e: Throwable): Boolean {
         val m = e.message ?: return false
@@ -792,6 +796,8 @@ class SaleRepository @Inject constructor(
         group: List<SaleBill> = emptyList(),
         /** …filling them in proportion, or one company's bill first (record_checkout_payment). */
         allocation: String = "proportional",
+        /** The tenders settle the whole balance (not a deposit) — see [collectOnInvoice]. */
+        settleInFull: Boolean = false,
     ): SaleResult {
         // Points pay one bill at a time: refused before a split draft is issued or a sister-bill
         // group is charged — refused after, they would freeze the pad behind open bills.
@@ -804,10 +810,13 @@ class SaleRepository @Inject constructor(
         // is then ONE payment across them, filled in proportion (recordTenders' group road).
         val issued = if (!needsIssue) null else api.issueBill(invoiceId, "$saleKey:issue", sessionId = cashSessionId)
         val issuedNumber = issued?.firstOrNull()?.number ?: number
-        val bills = issued.orEmpty().takeIf { it.size > 1 }
-            ?.map { SaleBill(it.id, it.number, rupeesToCents(it.totalIncl), it.legalEntityId) }
+        val split = issued.orEmpty().takeIf { it.size > 1 }
+        val bills = split?.map { SaleBill(it.id, it.number, rupeesToCents(it.totalIncl), it.legalEntityId) }
             ?: group.takeIf { it.size > 1 }.orEmpty()
-        return recordTenders(invoiceId, issuedNumber, targetCents = null, tenders, cashSessionId, saleKey, bills, allocation)
+        // A split visit settled in full lands on what its just-issued bills owe (the last part
+        // absorbs a preview cent), never a cent over — the payment would be refused.
+        val target = if (settleInFull) split?.let { owedOn(it) } else null
+        return recordTenders(invoiceId, issuedNumber, targetCents = target, tenders, cashSessionId, saleKey, bills, allocation)
     }
 
     /**
@@ -958,6 +967,9 @@ class SaleRepository @Inject constructor(
         /** The bill's ISSUED sister bills (see [collectSplit]), the bill itself included. */
         group: List<SaleBill> = emptyList(),
         allocation: String = "proportional",
+        /** The cashier is taking the whole balance, not a deposit: a draft issued as one bill per
+         *  company is then paid what those bills owe, as the database priced them. */
+        settleInFull: Boolean = false,
     ): SaleResult {
         require(method != PayMethod.CREDIT) { "Choose a payment method." }
         val tendered = if (method == PayMethod.CASH) (tenderCents ?: amountCents) else null
@@ -968,9 +980,16 @@ class SaleRepository @Inject constructor(
         // opened), so it propagates as a clean refusal rather than an uncertain payment.
         val issued = if (needsIssue) api.issueBill(invoiceId, "$payKey:issue", sessionId = cashSessionId) else null
         val issuedNumber = issued?.firstOrNull()?.number ?: number
-        val bills = issued?.takeIf { it.size > 1 }?.map { SaleBill(it.id, it.number, rupeesToCents(it.totalIncl), it.legalEntityId) }
+        val split = issued?.takeIf { it.size > 1 }
+        val bills = split?.map { SaleBill(it.id, it.number, rupeesToCents(it.totalIncl), it.legalEntityId) }
             ?: group.takeIf { it.size > 1 }
         if (bills != null) {
+            // A split visit's draft, settled in full: the bills it was just issued as are what is
+            // owed — each quote's discount applied by the database, which rounds. The pad asked
+            // for its preview of that; a cent of drift either way must not turn a full payment
+            // into a refused one ("payment exceeds outstanding balance") or a cent left open.
+            val chargeCents = if (settleInFull && split != null) owedOn(split).takeIf { it > 0 } ?: amountCents else amountCents
+            val handedCents = tendered?.let { maxOf(it, chargeCents) }
             // A shop with several companies: the visit is one invoice per company (just issued
             // from the draft, or issued earlier and found as sister bills). ONE payment across
             // them in one transaction — in proportion to what each owes, or the company the
@@ -979,8 +998,8 @@ class SaleRepository @Inject constructor(
                 api.recordCheckoutPayment(
                     invoiceIds = bills.map { it.id },
                     method = requireNotNull(method.rpcValue),
-                    amountRupees = centsToRupees(amountCents),
-                    tenderedRupees = tendered?.let { centsToRupees(it) },
+                    amountRupees = centsToRupees(chargeCents),
+                    tenderedRupees = handedCents?.let { centsToRupees(it) },
                     externalRef = method.externalRefToSend(externalRef),
                     cashSessionId = cashSessionId,
                     allocation = allocation,
@@ -991,8 +1010,8 @@ class SaleRepository @Inject constructor(
             } catch (e: Exception) {
                 throw SalePaymentUncertain(invoiceId, issuedNumber, e)
             }
-            val change = if (method == PayMethod.CASH && tendered != null) (tendered - amountCents).coerceAtLeast(0) else 0
-            return SaleResult(invoiceId, issuedNumber, amountCents, change, onAccount = false, paymentIds = group.paymentIds, bills = bills)
+            val change = if (method == PayMethod.CASH && handedCents != null) (handedCents - chargeCents).coerceAtLeast(0) else 0
+            return SaleResult(invoiceId, issuedNumber, chargeCents, change, onAccount = false, paymentIds = group.paymentIds, bills = bills)
         }
         // The invoice already exists; a lost response after record_payment lands is
         // indistinguishable from a lost request. Surface it as SalePaymentUncertain (like
