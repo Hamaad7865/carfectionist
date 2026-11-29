@@ -126,11 +126,21 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // R8 strips unused library code: the update every tablet downloads (and installs)
+            // was ~17 MB, almost all of it dex nobody calls. Keep rules: proguard-rules.pro.
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             // The stable release identity — every update must be signed with this same
             // key to install over the last one. Falls back to debug when the key is absent.
             signingConfig = if (hasReleaseKey) signingConfigs.getByName("release") else signingConfigs.getByName("debug")
+        }
+        // The release build, minified exactly as shipped, but debug-signed so it installs over
+        // the emulator's signed-in debug app (`install -r`) to check R8 broke nothing. Never publish it.
+        create("r8check") {
+            initWith(getByName("release"))
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += "release"
         }
     }
     compileOptions {
@@ -211,4 +221,13 @@ dependencies {
 
     testImplementation("junit:junit:4.13.2")
     testImplementation(libs.kotlinx.coroutines.test)
+}
+
+// The r8check build always calls itself version 1, so the live release is always "newer": opening
+// it shows the update offer, which proves the MINIFIED updater still reads the manifest and
+// downloads. (A shrunk updater that silently failed would strand every tablet on that build.)
+androidComponents {
+    onVariants(selector().withBuildType("r8check")) { variant ->
+        variant.outputs.forEach { it.versionCode.set(1) }
+    }
 }
