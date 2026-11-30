@@ -446,6 +446,12 @@ fun quotedPrefixLength(quoteKeys: List<Pair<String?, String>>, billKeys: List<Pa
     return n
 }
 
+/** The other quotes of [quoteId]'s split visit (same checkout group), from the quotes list as
+ *  (id, group) pairs — none for a quote that stands alone. */
+fun pairSiblingIds(groupId: String?, quoteId: String, quotes: List<Pair<String, String?>>): List<String> =
+    if (groupId.isNullOrEmpty()) emptyList()
+    else quotes.filter { (id, g) -> g == groupId && id != quoteId }.map { it.first }.distinct()
+
 /** A bill-line removal at [index] keeps the quoted prefix count honest. */
 fun quotedCountAfterRemoval(index: Int, quotedCount: Int): Int =
     if (index in 0 until quotedCount) quotedCount - 1 else quotedCount
@@ -2543,6 +2549,9 @@ class QuoteViewModel @Inject constructor(
         _s.update { it.copy(busy = true, error = null) }
         viewModelScope.launch {
             staleDraftRow(s)?.let { stopOnStale(it); return@launch } // see StaleDraft.kt
+            // A split visit's bill holds BOTH companies' quoted lines (app.quote_pair_invoice):
+            // the other quote's count as quoted too, not as extras added at the counter.
+            var siblingKeys: List<Pair<String?, String>> = emptyList()
             runCatching {
                 // same freeze rule as accept: drafts — and quotes reopened with
                 // Revise — are re-saved, everything else converts as-is
@@ -2553,6 +2562,10 @@ class QuoteViewModel @Inject constructor(
                 // Already issued (by the board, say) — nothing to add to, hand it back as it stands.
                 if (draft.status != null && draft.status != "draft") return@runCatching Pair(draft, emptyList<QuoteLine>())
                 val billLines = api.fetchQuoteLines(draft.id).map { storedLine(it, _s.value.pricesInclVat, _s.value.products, _s.value.carwashPct, _s.value.policyDefaults) }
+                siblingKeys = runCatching {
+                    pairSiblingIds(s.checkoutGroupId, quoteId, _s.value.quotes.map { it.id to it.checkoutGroupId })
+                        .flatMap { id -> api.fetchQuoteLines(id).map { l -> l.productId to l.title } }
+                }.getOrDefault(emptyList())
                 // A split visit's bill carries each quote's own discount on the side; the panel
                 // prices with those. A failed read shows the panel without them (issuing still
                 // applies them) rather than blocking the bill.
@@ -2595,7 +2608,7 @@ class QuoteViewModel @Inject constructor(
                             // The quote's lines were copied across first — labelled "quoted",
                             // still editable. Matched by content, not position: a quoted line
                             // removed on an earlier visit must not turn an extra into "quoted".
-                            billQuotedCount = quotedPrefixLength(it.lines.map { l -> l.productId to l.title }, lines.map { l -> l.productId to l.title }),
+                            billQuotedCount = quotedPrefixLength(it.lines.map { l -> l.productId to l.title } + siblingKeys, lines.map { l -> l.productId to l.title }),
                             // billDocId just (re)bound to draft.id — an approval taken out for a
                             // PRIOR visit's bill (already closed, see closeBill) must not be read
                             // as covering this one. When draft.id is the SAME still-draft bill

@@ -110,4 +110,16 @@ class BillLineTest {
         assertEquals("product", out["line_kind"]!!.jsonPrimitive.content)
         assertEquals(JsonNull, out["product_id"])
     }
+
+    @Test
+    fun `a split visit's other quote counts as quoted, not as extras`() {
+        val quotes = listOf("q-tyre" to "g", "q-svc" to "g", "q-other" to null, "q-x" to "h")
+        assertEquals(listOf("q-svc"), pairSiblingIds("g", "q-tyre", quotes))
+        assertEquals(emptyList<String>(), pairSiblingIds(null, "q-other", quotes))
+        val tyre = listOf("p-1" to "Tyre")
+        val svc = listOf<Pair<String?, String>>(null to "Alignment")
+        val bill = tyre + svc + ("p-9" to "Air freshener")
+        assertEquals(1, quotedPrefixLength(tyre, bill))
+        assertEquals(2, quotedPrefixLength(tyre + svc, bill))
+    }
 }

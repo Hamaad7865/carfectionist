@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import mu.carfection.pos.core.data.CartLine
 import mu.carfection.pos.core.data.CatalogRepository
@@ -150,6 +151,10 @@ data class CounterUiState(
     /** Deposit agreed on the source quote per open bill (keyed by source_document_id),
      *  in till cents — the row's "Rs X deposit agreed" hint. Read-only; the pad takes it. */
     val quoteDeposits: Map<String, Long> = emptyMap(),
+    /** What a split visit's OPEN bill really owes, by bill id, in cents: the draft's own total
+     *  carries no discount (each quote's sits beside it, applied at issue), so the row used to
+     *  show the undiscounted figure — Rs 12,110 for a bill that collects Rs 12,010. */
+    val splitDue: Map<String, Long> = emptyMap(),
     val paidToday: List<TodayPaymentDto> = emptyList(),
     val listBusy: Boolean = false,
     val collect: OutstandingInvoiceDto? = null, // when set, the pad collects on this invoice
@@ -945,7 +950,8 @@ class CounterViewModel @Inject constructor(
             val quoteIds = bills.mapNotNull { it.sourceDocumentId }.distinct()
             val quoteNumbers = api.fetchDocNumbers(quoteIds)
             val quoteDeposits = api.fetchQuoteDeposits(quoteIds)
-            local.value = local.value.copy(bills = bills, paidToday = paid, listBusy = false, quoteNumbers = quoteNumbers, quoteDeposits = quoteDeposits)
+            val splitDue = splitDueOf(bills)
+            local.value = local.value.copy(bills = bills, paidToday = paid, listBusy = false, quoteNumbers = quoteNumbers, quoteDeposits = quoteDeposits, splitDue = splitDue)
         }
     }
 
@@ -1316,6 +1322,19 @@ class CounterViewModel @Inject constructor(
      *  Quote/Jobs ViewModel consumes the request when it comes to exist. */
     fun openBillQuote(quoteId: String) { openQuoteBus.request(quoteId) }
     fun openBillJob(jobId: String) { openJobBus.request(jobId) }
+
+    /** [CounterUiState.splitDue] for the open bills of a several-company shop. Only drafts can
+     *  differ (an issued bill already carries its discount); a failed read keeps the row's own
+     *  figure, which is never below what is owed. */
+    private suspend fun splitDueOf(bills: List<OutstandingInvoiceDto>): Map<String, Long> {
+        if (!local.value.several) return emptyMap()
+        return kotlinx.coroutines.coroutineScope {
+            bills.filter { it.status == "draft" }
+                .map { b -> async { b.id to runCatching { api.fetchSplitVisitDueCents(b.id) }.getOrNull() } }
+                .mapNotNull { d -> d.await().let { (id, due) -> due?.let { id to it } } }
+                .toMap()
+        }
+    }
 
     fun collectOn(bill: OutstandingInvoiceDto, amountCents: Long? = null, askAmount: Boolean = false) {
         // Starting a new collection would rotate saleKey and abandon an in-flight settle.
@@ -2578,7 +2597,7 @@ class CounterViewModel @Inject constructor(
         saleKey = UUID.randomUUID().toString()
         val cur = local.value
         local.value = CounterUiState(
-            till = cur.till, mode = cur.mode, bills = cur.bills, paidToday = cur.paidToday,
+            till = cur.till, mode = cur.mode, bills = cur.bills, splitDue = cur.splitDue, paidToday = cur.paidToday,
             bizName = cur.bizName, bizAddress = cur.bizAddress, pricesInclVat = cur.pricesInclVat, // studio identity is not per-sale
             // Shop-wide, not per-sale — and the flows that feed them only re-emit when the
             // owner CHANGES a setting, so anything dropped here stays at its default until

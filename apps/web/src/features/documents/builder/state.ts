@@ -175,6 +175,19 @@ export function nextLineVat(l: VatFields): VatFields {
   }
 }
 
+/**
+ * A typed line moved to another company ("Billed by"). A line saved under the non-VAT company
+ * comes back at 0% (the database forces it), so moving it to a VAT-registered company must put
+ * the VAT back — or it would bill there with none, the "No VAT" button the only hint.
+ */
+export function moveLineToCompany(
+  l: Pick<BuilderLine, "vatRatePct">,
+  companyId: string | null,
+  vatRegistered: boolean,
+): Pick<BuilderLine, "companyId" | "vatRatePct"> {
+  return { companyId, vatRatePct: vatRegistered && l.vatRatePct <= 0 ? 15 : l.vatRatePct };
+}
+
 export function blankLine(): BuilderLine {
   // A hand-typed line starts as work: that is what the shop types by hand, and the row's
   // own Service/Product control is right there to say otherwise.

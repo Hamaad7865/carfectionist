@@ -29,7 +29,7 @@ import { DeleteDraftButton } from "@/features/documents/DeleteDraftButton";
 import { DocumentShareBar } from "@/features/documents/DocumentShareBar";
 import type { SaveDraftInput } from "@/features/documents/payload";
 import type { BuilderContext, BuilderCustomer, BuilderVehicle } from "@/lib/supabase/queries/builder";
-import { reducer, toSaveDraftLines, groupBuilderLines, lineVatMode, nextLineVat, type BuilderState, type BuilderLine, type BuilderCar } from "./state";
+import { reducer, toSaveDraftLines, groupBuilderLines, lineVatMode, nextLineVat, moveLineToCompany, type BuilderState, type BuilderLine, type BuilderCar } from "./state";
 import { toDocumentProps } from "./toDocumentProps";
 import { billToAddress } from "@/lib/pdf/fiscal-lock";
 import { NewCustomerButton } from "./NewCustomerButton";
@@ -1194,7 +1194,10 @@ export function DocumentBuilder({
                             return (
                               <select
                                 value={co?.id ?? ""}
-                                onChange={(e) => dispatch({ type: "patchLine", key: l.key, patch: { companyId: e.target.value || null } })}
+                                onChange={(e) => {
+                                  const to = e.target.value || null;
+                                  dispatch({ type: "patchLine", key: l.key, patch: moveLineToCompany(l, to, companyById.get(to ?? "")?.vatRegistered !== false) });
+                                }}
                                 title="Which company bills this line"
                                 aria-label={`Company billing ${l.title || "line"}`}
                                 className="mt-1 h-7 max-w-[170px] truncate rounded-[7px] border border-line-2 bg-sub px-1.5 text-[11px] font-semibold text-body outline-none focus:border-brand"

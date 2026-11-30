@@ -815,7 +815,9 @@ private fun CollectList(s: CounterUiState, vm: CounterViewModel, onGoQuotes: () 
                 items(s.bills, key = { it.id }) { b ->
                     // HALF_UP via rupeesToCents, not truncation — a Rs .13 balance must not
                     // read as .12 a cent below what the pad actually collects (audit #12).
-                    val remaining = mu.carfection.pos.core.money.rupeesToCents(b.totalIncl) - mu.carfection.pos.core.money.rupeesToCents(b.amountPaid)
+                    // A split visit's open bill owes its bills' figure, each quote's discount off.
+                    val remaining = s.splitDue[b.id]
+                        ?: (mu.carfection.pos.core.money.rupeesToCents(b.totalIncl) - mu.carfection.pos.core.money.rupeesToCents(b.amountPaid))
                     val partly = b.status == "partly_paid"
                     // A draft has no number yet (it is issued as the payment is taken), so the
                     // bare word "Invoice" read like something had gone missing. Say what the
@@ -1191,8 +1193,14 @@ private fun PaymentPad(s: CounterUiState, vm: CounterViewModel) {
                         Spacer(Modifier.height(12.dp))
                         // The invoice total is what the lines sum to. A collect may already carry a
                         // deposit, so show what's been paid and the balance actually being settled now.
-                        val invoiceTotalCents = if (s.collect != null) s.collectBills.sumOf { rupeesToCents(it.totalIncl) } else s.dueCents
                         val paidAlreadyCents = s.collectBills.sumOf { rupeesToCents(it.amountPaid) }
+                        // A split visit's open bill: the draft's own total carries no discount —
+                        // its bills will owe the preview's figure, so the total says that too.
+                        val invoiceTotalCents = when {
+                            s.collect == null -> s.dueCents
+                            s.collectSplitDueCents != null -> s.collectSplitDueCents + paidAlreadyCents
+                            else -> s.collectBills.sumOf { rupeesToCents(it.totalIncl) }
+                        }
                         // One visit, one bill per company: name each, so the customer sees what
                         // the one payment covers.
                         if (s.collectGroup.size > 1) {
