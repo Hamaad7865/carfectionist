@@ -557,6 +557,11 @@ describe("definitive server refusals never freeze the basket", () => {
     // changed since the page loaded still lands here.
     "discount exceeds allowance: Rs 1,200.00 requested, Rs 350.00 allowed",
     "a reason is required for a carwash discount",
+    // issue_checkout (two-company shop) refuses these before any number is drawn.
+    "a bill discount cannot cover two companies — give each company's bill its own discount",
+    "one company's bill comes to Rs 0.00 — check its prices or its discount before charging",
+    "a discount names a company with nothing on this sale",
+    "this sale was split before and the other company's bill has moved on — start a new sale",
   ])("recognises %s", (msg) => {
     expect(isDeterministicRejection(msg)).toBe(true);
   });

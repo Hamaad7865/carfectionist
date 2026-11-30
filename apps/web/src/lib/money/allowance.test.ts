@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { computeAllowance, lineAllowanceCents, policyOf, type AllowanceLineInput } from './allowance';
 
+describe('the discount measured is the one the database measures', () => {
+  it('Rs 1.50 at 33% off removes 57 cents of a 173-cent line, not 58', () => {
+    const a = computeAllowance([{ qty: 1, unitCents: 150, vatRatePct: 15, policy: 'free', discountKind: 'percent', discountPct: 33 }], null);
+    expect(a.actualCents).toBe(57);
+  });
+});
+
 // Rs 1,000 ex-VAT at 15% = Rs 1,150 inclusive = 115_000 cents.
 const line = (over: Partial<AllowanceLineInput> = {}): AllowanceLineInput => ({
   qty: 1, unitCents: 100_000, vatRatePct: 15, policy: 'free',

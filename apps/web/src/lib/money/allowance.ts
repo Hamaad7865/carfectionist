@@ -1,5 +1,5 @@
-import { Cents, cents, roundHalfAwayFromZero } from './cents';
-import type { DiscountKind, DocDiscount } from './totals';
+import { Cents, cents, roundRatio, scaled } from './cents';
+import { computeLineTotals, type DiscountKind, type DocDiscount } from './totals';
 
 /**
  * How much of a document may be discounted — the web mirror of
@@ -76,35 +76,21 @@ export function policyOf(
   return effectiveKind === 'product' || effectiveKind === 'consumable' ? defaults.goods : defaults.service;
 }
 
+// The SAME per-line arithmetic as the generated columns (computeLineTotals), which is also what
+// app.document_discount_limits computes: gross = the line undiscounted, net = as discounted.
+const inclOf = (t: { exclCents: number; vatCents: number }) => t.exclCents + t.vatCents;
+
 function grossInclCents(l: AllowanceLineInput): number {
-  // A flagged line's unit IS the gross — no re-derivation, so no drift.
-  if (l.priceInclusive) return roundHalfAwayFromZero(l.qty * l.unitCents);
-  const excl = roundHalfAwayFromZero(l.qty * l.unitCents);
-  return excl + roundHalfAwayFromZero((excl * l.vatRatePct) / 100);
+  return inclOf(computeLineTotals({ ...l, discountKind: 'percent', discountPct: 0 }));
 }
 
 function netInclCents(l: AllowanceLineInput): number {
-  if (l.priceInclusive) {
-    // The generated columns' inclusive branch: discount the gross, and excl + vat sums
-    // back to it exactly — so the net-incl IS the discounted gross.
-    const grossLine = roundHalfAwayFromZero(l.qty * l.unitCents);
-    return l.discountKind === 'amount'
-      ? Math.max(grossLine - (l.discountAmountCents ?? 0), 0)
-      : roundHalfAwayFromZero(grossLine * (1 - (l.discountPct ?? 0) / 100));
-  }
-  const base = l.qty * l.unitCents;
-  const excl = l.discountKind === 'amount'
-    ? roundHalfAwayFromZero(Math.max(base - (l.discountAmountCents ?? 0) / (1 + l.vatRatePct / 100), 0))
-    : roundHalfAwayFromZero(base * (1 - (l.discountPct ?? 0) / 100));
-  return excl + roundHalfAwayFromZero((excl * l.vatRatePct) / 100);
+  return inclOf(computeLineTotals(l));
 }
 
 /** What a line's net comes to at a given percentage off, rounded as the DB rounds. */
 function netInclAtPct(l: AllowanceLineInput, pct: number): number {
-  // Flagged: a straight percentage of the typed gross, as the SQL computes it.
-  if (l.priceInclusive) return roundHalfAwayFromZero(roundHalfAwayFromZero(l.qty * l.unitCents) * (1 - pct / 100));
-  const excl = roundHalfAwayFromZero(l.qty * l.unitCents * (1 - pct / 100));
-  return excl + roundHalfAwayFromZero((excl * l.vatRatePct) / 100);
+  return inclOf(computeLineTotals({ ...l, discountKind: 'percent', discountPct: pct }));
 }
 
 /**
@@ -147,7 +133,7 @@ export function computeAllowance(
   const order = !docDiscount || docDiscount.value <= 0
     ? 0
     : docDiscount.kind === 'percent'
-      ? Math.min(roundHalfAwayFromZero((postLineGross * docDiscount.value) / 100), postLineGross)
+      ? Math.min(roundRatio(BigInt(postLineGross) * scaled(docDiscount.value, 2), BigInt(10000)), postLineGross)
       : Math.min(docDiscount.value, postLineGross);
 
   const actual = lineDisc + order;

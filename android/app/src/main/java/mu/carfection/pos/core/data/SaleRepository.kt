@@ -381,6 +381,7 @@ private val DETERMINISTIC_ISSUE_REJECTIONS = listOf(
     "sold by another company",
     "comes to Rs 0.00",
     "a discount names a company with nothing on this sale",
+    "this sale was split before",
     "points pay one bill at a time",
     "one payment can only settle one customer's bills",
     // A bill two companies sell is issued per company (PosApi.issueDocument rewords the

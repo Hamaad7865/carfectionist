@@ -1,4 +1,4 @@
-import { Cents, cents, roundHalfAwayFromZero } from './cents';
+import { Cents, cents, roundRatio, scaled } from './cents';
 
 /**
  * VAT/line arithmetic, mirroring the Postgres generated columns + the order-level
@@ -47,27 +47,39 @@ export interface DocumentTotals {
   discountCents: Cents;      // the order discount actually applied (inclusive)
 }
 
+// Every step below is an exact integer ratio (roundRatio), never a float product: the database
+// computes these in exact numeric, and a float lands a true half cent just under it.
+// Units: qty in thousandths, percentages and VAT rates in hundredths, money in cents.
+const B = (n: number) => BigInt(n);
+const QTY = B(1000);
+const PCT = B(10000); // 100% in hundredths of a percent
+
 export function computeLineTotals(line: TotalsLineInput): LineTotals {
+  const qty = scaled(line.qty, 3);
+  const unit = scaled(line.unitCents, 0);
+  const keep = PCT - scaled(line.discountPct ?? 0, 2); // what a percent discount leaves
+  const vat = scaled(line.vatRatePct, 2);
+  const discAmount = scaled(line.discountAmountCents ?? 0, 0);
   if (line.priceInclusive) {
     // The generated columns' inclusive branch (20260812000020): discount the typed gross,
     // extract the excl, and the VAT is the DIFFERENCE — excl + vat sums to the typed
     // figure exactly, which is what makes a typed 1000 stay 1000.00.
-    const grossLine = roundHalfAwayFromZero(line.qty * line.unitCents);
+    const grossLine = roundRatio(qty * unit, QTY);
     const netGross = line.discountKind === 'amount'
-      ? Math.max(grossLine - (line.discountAmountCents ?? 0), 0)
-      : roundHalfAwayFromZero(grossLine * (1 - (line.discountPct ?? 0) / 100));
-    const excl = roundHalfAwayFromZero(netGross / (1 + line.vatRatePct / 100));
+      ? Math.max(grossLine - Number(discAmount), 0)
+      : roundRatio(B(grossLine) * keep, PCT);
+    const excl = roundRatio(B(netGross) * PCT, PCT + vat);
     return { exclCents: cents(excl), vatCents: cents(netGross - excl) };
   }
-  const base = line.qty * line.unitCents;
   let excl: number;
   if (line.discountKind === 'amount') {
-    excl = roundHalfAwayFromZero(Math.max(base - (line.discountAmountCents ?? 0) / (1 + line.vatRatePct / 100), 0));
+    // greatest(qty*unit - discount_amount / (1 + vat/100), 0), over one common denominator
+    const num = qty * unit * (PCT + vat) - discAmount * QTY * PCT;
+    excl = num > B(0) ? roundRatio(num, QTY * (PCT + vat)) : 0;
   } else {
-    excl = roundHalfAwayFromZero(base * (1 - (line.discountPct ?? 0) / 100));
+    excl = roundRatio(qty * unit * keep, QTY * PCT);
   }
-  const vat = roundHalfAwayFromZero(excl * (line.vatRatePct / 100));
-  return { exclCents: cents(excl), vatCents: cents(vat) };
+  return { exclCents: cents(excl), vatCents: cents(roundRatio(B(excl) * vat, PCT)) };
 }
 
 export function computeTotals(lines: TotalsLineInput[], docDiscount?: DocDiscount | null): DocumentTotals {
@@ -88,14 +100,14 @@ export function computeTotals(lines: TotalsLineInput[], docDiscount?: DocDiscoun
   const active = !!docDiscount && docDiscount.value > 0 && gross > 0;
   const dIncl = !active ? 0
     : docDiscount!.kind === 'percent'
-      ? Math.min(roundHalfAwayFromZero(gross * (docDiscount!.value / 100)), gross) // never exceed the total
+      ? Math.min(roundRatio(B(gross) * scaled(docDiscount!.value, 2), PCT), gross) // never exceed the total
       : Math.min(docDiscount!.value, gross);
 
   // apportion largest-remainder: order by inclusive share desc, then rate asc
   const ordered = groups.map((g) => ({ ...g })).sort((a, b) => (b.incl - a.incl) || (a.rate - b.rate));
   let allocated = 0;
   const dRaw = ordered.map((g) => {
-    const d = active ? roundHalfAwayFromZero((dIncl * g.incl) / gross) : 0;
+    const d = active ? roundRatio(B(dIncl) * B(g.incl), B(gross)) : 0;
     allocated += d;
     return d;
   });
@@ -106,7 +118,7 @@ export function computeTotals(lines: TotalsLineInput[], docDiscount?: DocDiscoun
   ordered.forEach((g, k) => {
     if (!active) { subtotal += g.base0; vat += g.vat0; return; }
     const ni = g.incl - dRaw[k];
-    const nb = roundHalfAwayFromZero(ni / (1 + g.rate / 100));
+    const nb = roundRatio(B(ni) * PCT, PCT + scaled(g.rate, 2));
     subtotal += nb;
     vat += ni - nb;
   });

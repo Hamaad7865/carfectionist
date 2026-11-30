@@ -72,6 +72,29 @@ describe('the Diamondbrite Rs 88,780 case, spelled out', () => {
   it('total is Rs 88,780.00', () => expect(formatMUR(totals.totalCents)).toBe('Rs 88,780.00'));
 });
 
+describe('a percentage lands on the cent the database rounds to', () => {
+  // Each of these is a true half cent that floating point put just below .5, so the till
+  // showed a cent less than the issued invoice. The database computes in exact numeric.
+  it('line discount: Rs 1.50 at 33% off is Rs 1.16', () => {
+    expect(computeTotals([{ qty: 1, unitCents: 150, discountPct: 33, vatRatePct: 15 }]).totalCents).toBe(116);
+  });
+
+  it('flagged line discount: a typed Rs 1.50 at 33% off is Rs 1.01', () => {
+    expect(computeTotals([{ qty: 1, unitCents: 150, discountPct: 33, vatRatePct: 15, priceInclusive: true }]).totalCents).toBe(101);
+  });
+
+  it('fractional quantity: 2.345 × Rs 1.00 is Rs 2.35 before VAT', () => {
+    expect(computeTotals([{ qty: 2.345, unitCents: 100, vatRatePct: 15 }]).subtotalCents).toBe(235);
+  });
+
+  it.each([
+    [600, 35, 448],
+    [300, 70, 103],
+  ])('order discount: Rs %d net at %d%% off is %d cents', (unitCents, pct, total) => {
+    expect(computeTotals([{ qty: 1, unitCents, vatRatePct: 15 }], { kind: 'percent', value: pct }).totalCents).toBe(total);
+  });
+});
+
 describe('formatMUR', () => {
   it.each([
     [3200000, 'Rs 32,000.00'],

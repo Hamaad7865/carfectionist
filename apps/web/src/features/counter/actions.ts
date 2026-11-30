@@ -8,7 +8,7 @@ import { existsInTenant } from "@/lib/supabase/guards";
 import { resolveShopLocationId } from "@/lib/supabase/locations";
 import { backOfficeTillId } from "@/lib/supabase/till";
 import * as rpc from "@/lib/supabase/rpc";
-import { computeTotals, rupeesToCents } from "@/lib/money";
+import { computeTotals, formatMUR, rupeesToCents } from "@/lib/money";
 import { isDeterministicRejection, type SettlePhase } from "./settle";
 import { fitSplitToTotal, planSplit } from "./split";
 
@@ -227,6 +227,11 @@ export async function counterSaleAction(input: z.infer<typeof schema>): Promise<
   // A split that cannot settle this total is refused before anything is drawn or moved.
   const splitPlan = p.data.method === "split" ? planSplit(p.data.split ?? [], totals.totalCents, key) : null;
   if (splitPlan && !splitPlan.ok) return { ok: false, error: splitPlan.error };
+  // Short cash is refused HERE, against the catalogue's prices, not by record_payment after the
+  // invoice is issued — there it would freeze the sale behind a payment no retry can make.
+  if (p.data.method === "cash" && p.data.tenderedCents != null && p.data.tenderedCents < totals.totalCents) {
+    return { ok: false, error: `The cash handed over is less than the total of ${formatMUR(totals.totalCents)}.` };
+  }
 
   try {
     // A selected customer id is used directly (validated); otherwise fall back to
@@ -352,13 +357,15 @@ export async function counterSaleAction(input: z.infer<typeof schema>): Promise<
       }
 
       const totalRupees = Number(issued.total_incl);
+      // The issued invoice is the authority for what the receipt says was charged.
+      const issuedCents = rupeesToCents(totalRupees);
 
       let changeCents = 0;
       if (splitPlan?.ok) {
         // The parts were planned against the till's arithmetic; the issued invoice is the
         // authority. Its number is already drawn, so a cent of rounding is absorbed by the
         // last part (as on the tablet) instead of stranding an issued, unpaid invoice.
-        const fitted = fitSplitToTotal(splitPlan, rupeesToCents(totalRupees));
+        const fitted = fitSplitToTotal(splitPlan, issuedCents);
         if (!fitted.ok) throw new Error(fitted.error);
         for (const pay of fitted.payments) {
           await rpc.recordPayment(sb, { invoiceId: issued.id, ...pay, cashSessionId });
@@ -387,13 +394,13 @@ export async function counterSaleAction(input: z.infer<typeof schema>): Promise<
           idempotencyKey: key ? `${key}:pay` : null,
         });
 
-        changeCents = tenderedRupees != null ? Math.max(0, Math.round(tenderedRupees * 100) - totals.totalCents) : 0;
+        changeCents = tenderedRupees != null ? Math.max(0, Math.round(tenderedRupees * 100) - issuedCents) : 0;
       }
       // credit → no payment recorded; the invoice stays fully outstanding (a receivable).
 
       revalidatePath("/sales");
       revalidatePath("/reports");
-      return { ok: true, invoiceId: issued.id, number: issued.number, totalCents: splitPlan?.ok ? rupeesToCents(totalRupees) : totals.totalCents, changeCents, onAccount: p.data.method === "credit", invoices };
+      return { ok: true, invoiceId: issued.id, number: issued.number, totalCents: issuedCents, changeCents, onAccount: p.data.method === "credit", invoices };
     } catch (e) {
       return { ok: false, error: (e as Error).message, settle: "issued", invoiceNo: invoices.map((b) => b.number).filter(Boolean).join(" + ") || null };
     }

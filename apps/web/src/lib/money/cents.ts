@@ -16,6 +16,28 @@ export function roundHalfAwayFromZero(value: number): number {
   return value < 0 ? -r : r;
 }
 
+/**
+ * round(num / den) on exact integers, ties away from zero — what Postgres round() gives on an
+ * exact numeric. Use this wherever a percentage or a VAT extraction can land on a half cent:
+ * `x * (1 - pct/100)` in floating point puts a true 1010.5 at 1010.4999… and rounds a cent low
+ * (Rs 1.50 at 33% off came to Rs 1.15 here and Rs 1.16 on the invoice).
+ */
+export function roundRatio(num: bigint, den: bigint): number {
+  const zero = BigInt(0);
+  if (den === zero) throw new RangeError('roundRatio: zero denominator');
+  const negative = (num < zero) !== (den < zero);
+  const n = num < zero ? -num : num;
+  const d = den < zero ? -den : den;
+  const q = (n * BigInt(2) + d) / (BigInt(2) * d);
+  return Number(negative ? -q : q);
+}
+
+/** A decimal with at most `places` decimals as an exact integer count of 10^-places units
+ *  (qty is numeric(12,3), percentages and VAT rates numeric(5,2)). */
+export function scaled(value: number, places: number): bigint {
+  return BigInt(Math.round(value * 10 ** places));
+}
+
 export function rupeesToCents(rupees: number): Cents {
   return cents(roundHalfAwayFromZero(rupees * 100));
 }

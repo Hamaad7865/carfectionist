@@ -57,6 +57,12 @@ const DETERMINISTIC_ISSUE_REJECTIONS = [
   "insufficient privileges",
   "discount exceeds allowance", // app.assert_discount_allowed — over the document's ceiling
   "a reason is required",       // …or reaching a carwash allowance with nothing said about why
+  // Two-company checkout (issue_checkout, 20261123000010): refused before any number is drawn.
+  "a bill discount cannot cover two companies",
+  "sold by another company",
+  "comes to rs 0.00",
+  "a discount names a company with nothing on this sale",
+  "this sale was split before",
 ];
 
 export function isDeterministicRejection(message: string): boolean {
