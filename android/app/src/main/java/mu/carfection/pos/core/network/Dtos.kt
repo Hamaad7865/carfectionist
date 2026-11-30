@@ -883,6 +883,9 @@ data class DraftSplitDto(
     @SerialName("amount_paid") val amountPaid: FlexDouble = 0.0,
     @SerialName("template_overrides") val templateOverrides: JsonElement? = null,
     @SerialName("document_lines") val lines: List<DraftSplitLineDto> = emptyList(),
+    // The draft's OWN bill discount — set on a one-company bill, whose total_incl then says it.
+    @SerialName("discount_kind") val discountKind: String? = null,
+    @SerialName("discount_value") val discountValue: FlexDouble = 0.0,
 )
 
 @Serializable

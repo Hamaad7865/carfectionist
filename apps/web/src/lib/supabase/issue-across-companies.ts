@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import * as rpc from "@/lib/supabase/rpc";
-import { readCompanyDiscounts, toCheckoutDiscounts } from "@/lib/documents/company-split";
+import { discountsForIssue, readCompanyDiscounts } from "@/lib/documents/company-split";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Client = SupabaseClient<any>;
@@ -40,10 +40,10 @@ export async function issueAcrossCompanies(sb: Client, documentId: string, o: Is
     return [{ ...row, legal_entity_id: (row as any).legal_entity_id ?? null, checkout_group_id: (row as any).checkout_group_id ?? null }];
   }
 
-  // Only a draft that really spans companies takes per-company discounts; a stale entry left from
-  // an earlier edit (the draft has since lost its other company's lines) is ignored.
+  // Each company still on the draft takes its own stored discount (discountsForIssue says when);
+  // an entry for a company whose lines have since gone is ignored.
   let discounts: rpc.CheckoutDiscount[] | null = null;
-  const { data: doc } = await sb.from("documents").select("status, doc_type, template_overrides, checkout_group_id").eq("id", documentId).maybeSingle();
+  const { data: doc } = await sb.from("documents").select("status, doc_type, template_overrides, checkout_group_id, discount_kind, discount_value").eq("id", documentId).maybeSingle();
   // Already split and issued — by a send whose delivery then failed, or on another device. Only
   // a draft can be split, so issue_checkout would refuse ("only a draft can be split by company
   // (this one is issued)"): hand back what was issued instead, as a replay would.
@@ -54,10 +54,9 @@ export async function issueAcrossCompanies(sb: Client, documentId: string, o: Is
     const stored = readCompanyDiscounts((doc as any)?.template_overrides);
     if (Object.keys(stored).length > 0) {
       const plan = await rpc.checkoutDocumentIds(sb as any, documentId);
-      if (plan.length > 1) {
-        const list = toCheckoutDiscounts(stored, plan.map((p) => p.legal_entity_id));
-        discounts = list.length > 0 ? list : null;
-      }
+      const own = (doc as any).discount_kind != null && Number((doc as any).discount_value ?? 0) > 0;
+      const list = discountsForIssue(stored, plan.map((p) => p.legal_entity_id), own);
+      discounts = list.length > 0 ? list : null;
     }
   }
   return rpc.issueCheckout(sb as any, documentId, stock, key, session, discounts);

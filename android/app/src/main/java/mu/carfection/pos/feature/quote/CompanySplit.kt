@@ -127,8 +127,9 @@ fun visitBillTotals(
     companies: List<CompanyDto>,
     discounts: Map<String, CompanyDiscount>,
 ): DocDiscountTotals {
-    val spans = splitByCompany(lines, companyOf, companies).size > 1
-    val parts = splitByCompany(lines, companyOf, companies, if (spans) discounts else emptyMap())
+    // Every company still on the bill takes its own discount — one company left included
+    // (checkoutDiscountsFrom issues it so); a company whose lines have gone has no part.
+    val parts = splitByCompany(lines, companyOf, companies, discounts)
     val fallback = defaultCompanyId(companies)
     val nonVat = companies.filter { !it.vatRegistered }.map { it.id }.toSet()
     val each = computeDocTotals(

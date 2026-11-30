@@ -28,11 +28,31 @@ class CheckoutIssueTest {
         )
     }
 
-    @Test fun `nothing is sent when the draft bills one company, or holds no discounts`() {
+    @Test fun `a bill left with one company still takes that company's quoted discount`() {
+        // A split visit whose services lines were all removed: issued without it, the tyres were
+        // Rs 4,600 against a quote signed at Rs 4,140 (TEST sandbox, rolled back, 2026-11-30).
         val o = overrides("""{"companyDiscounts":{"$tyres":{"kind":"amount","value":10000}}}""")
-        assertEquals(emptyList<CompanyDiscountSpec>(), checkoutDiscountsFrom(o, listOf(tyres)))
+        assertEquals(listOf(CompanyDiscountSpec(tyres, "amount", 100.0, null)), checkoutDiscountsFrom(o, listOf(tyres)))
+        // …unless the bill carries its own discount: that one is what issue_document applies.
+        assertEquals(emptyList<CompanyDiscountSpec>(), checkoutDiscountsFrom(o, listOf(tyres), ownDiscount = true))
+        // A company no longer on the bill takes nothing.
+        assertEquals(emptyList<CompanyDiscountSpec>(), checkoutDiscountsFrom(o, listOf(services)))
+    }
+
+    @Test fun `nothing is sent when the draft holds no discounts`() {
         assertEquals(emptyList<CompanyDiscountSpec>(), checkoutDiscountsFrom(overrides("""{"x":1}"""), listOf(tyres, services)))
         assertEquals(emptyList<CompanyDiscountSpec>(), checkoutDiscountsFrom(null, listOf(tyres, services)))
+        assertEquals(emptyList<CompanyDiscountSpec>(), checkoutDiscountsFrom(overrides("""{"companyDiscounts":{"$tyres":{"kind":"amount","value":10000}}}"""), emptyList()))
+    }
+
+    @Test fun `the bill panel prices with the stored discounts, or the bill's own`() {
+        val o = overrides("""{"companyDiscounts":{"$tyres":{"kind":"percent","value":5}}}""")
+        assertEquals(mapOf(tyres to CompanyDiscountSpec(tyres, "percent", 5.0, null)), billDiscountsOf(o, null, 0.0, null, tyres))
+        assertEquals(
+            mapOf(tyres to CompanyDiscountSpec(tyres, "amount", 250.0, "loyal")),
+            billDiscountsOf(o, "amount", 250.0, " loyal ", tyres),
+        )
+        assertEquals(emptyMap<String, CompanyDiscountSpec>(), billDiscountsOf(null, null, 0.0, null, tyres))
     }
 
     @Test fun `a stale or malformed entry is ignored, as the web ignores it`() {
@@ -77,9 +97,15 @@ class CheckoutIssueTest {
         assertEquals(1_196_000L + 13_500L, pct) // tyres untouched (Rs 11,960), fitting 10% off (Rs 135)
     }
 
+    @Test fun `a bill left with one company is due its quoted discount off`() {
+        val tyresOnly = visit.take(1)
+        val off = listOf(CompanyDiscountSpec(tyres, "amount", 100.0, null))
+        assertEquals(1_186_000L, splitVisitDueCents(tyresOnly, listOf(tyres), off)) // Rs 11,960 less Rs 100
+    }
+
     @Test fun `no preview when the draft's own total already is the figure`() {
         val off = listOf(CompanyDiscountSpec(tyres, "amount", 100.0, null))
-        assertEquals(null, splitVisitDueCents(visit, listOf(tyres), off)) // one company: issue_document
+        assertEquals(null, splitVisitDueCents(visit, emptyList(), off))
         assertEquals(null, splitVisitDueCents(visit, listOf(tyres, services), emptyList())) // nothing stored
         assertEquals(null, splitVisitDueCents(emptyList(), listOf(tyres, services), off))
     }

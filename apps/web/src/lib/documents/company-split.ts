@@ -137,6 +137,23 @@ export function readCompanyDiscounts(overrides: unknown): Record<string, Company
   return out;
 }
 
+/**
+ * The stored per-company discounts a draft is issued with: those of the companies that still sell
+ * something on it ([planIds], checkout_document_ids). Applied even when only ONE company is left:
+ * a split visit whose bill lost the other company's lines still owes its remaining quote's
+ * discount — issued without it, the customer paid Rs 4,600 for a quote signed at Rs 4,140
+ * (TEST sandbox, rolled back, 2026-11-30). A one-company draft carrying its OWN bill discount
+ * ([ownDiscount]) keeps that one: it is what the screens show and what issue_document applies.
+ */
+export function discountsForIssue(
+  discounts: Readonly<Record<string, CompanyDiscount>>,
+  planIds: string[],
+  ownDiscount: boolean,
+): ReturnType<typeof toCheckoutDiscounts> {
+  if (planIds.length === 0 || (planIds.length === 1 && ownDiscount)) return [];
+  return toCheckoutDiscounts(discounts, planIds);
+}
+
 /** issue_checkout's p_discounts, for the companies actually on the draft. An amount travels in
  *  VAT-inclusive RUPEES (as save_draft takes a bill discount); a percent as itself. */
 export function toCheckoutDiscounts(

@@ -54,7 +54,9 @@ export function CompanySplitPanel({
       <div className="flex flex-col gap-0.5">
         <span className="font-mono text-[10.5px] tracking-[0.1em] text-muted">PREVIEW</span>
         <span className="text-[16px] font-extrabold text-ink-strong">
-          Issued as {parts.length} {noun}, one per company
+          {parts.length === 1
+            ? `One ${one}, ${parts[0].company.name}'s, with its own discount`
+            : `Issued as ${parts.length} ${noun}, one per company`}
         </span>
       </div>
 

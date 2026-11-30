@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { lineCompanyId } from "@/lib/documents/company-split";
+import { discountsForIssue, lineCompanyId } from "@/lib/documents/company-split";
 import { saveDraftInputSchema, toRpcLines } from "./payload";
 import { toSaveDraftLines, blankLine, moveLineToCompany } from "./builder/state";
 
@@ -45,5 +45,24 @@ describe("moving a typed line to another company", () => {
   it("leaves a rate alone otherwise", () => {
     expect(moveLineToCompany({ vatRatePct: 15 }, services.id, false)).toEqual({ companyId: services.id, vatRatePct: 15 });
     expect(moveLineToCompany({ vatRatePct: 15 }, tyres.id, true)).toEqual({ companyId: tyres.id, vatRatePct: 15 });
+  });
+});
+
+describe("a split visit's bill left with one company", () => {
+  const stored = { [tyres.id]: { kind: "percent" as const, value: 10, reason: "regular" } };
+  it("still takes that company's quoted discount", () => {
+    // Rs 4,600 charged for a quote signed at Rs 4,140 before this.
+    expect(discountsForIssue(stored, [tyres.id], false)).toEqual([
+      { legal_entity_id: tyres.id, discount_kind: "percent", discount_value: 10, discount_reason: "regular" },
+    ]);
+  });
+  it("keeps the bill's own discount when it has one, and ignores a company no longer on it", () => {
+    expect(discountsForIssue(stored, [tyres.id], true)).toEqual([]);
+    expect(discountsForIssue(stored, [services.id], false)).toEqual([]);
+    expect(discountsForIssue(stored, [], false)).toEqual([]);
+  });
+  it("sends an amount in rupees, both companies' when both are on the bill", () => {
+    const both = { ...stored, [services.id]: { kind: "amount" as const, value: 5_000, reason: null } };
+    expect(discountsForIssue(both, [tyres.id, services.id], true).map((d) => d.discount_value)).toEqual([10, 50]);
   });
 });

@@ -52,9 +52,13 @@ class VisitBillTotalsTest {
         assertEquals(1_211_000L, t.totalCents)
     }
 
-    @Test fun `a bill that ends up on one company takes no stored discount - issue_document's rule`() {
+    @Test fun `a bill that ends up on one company keeps that company's discount - as it is issued`() {
+        // Showing Rs 11,960 here while the customer signed for Rs 11,860 is how the overcharge hid.
         val onlyTyres = listOf(line(260_000, qty = 4.0))
         val t = visitBillTotals(onlyTyres, { tyres.id }, companies, mapOf(tyres.id to CompanyDiscount("amount", 10_000.0)))
-        assertEquals(1_196_000L, t.totalCents)
+        assertEquals(1_186_000L, t.totalCents)
+        // The other company's discount, its lines gone, comes off nothing.
+        val u = visitBillTotals(onlyTyres, { tyres.id }, companies, mapOf(services.id to CompanyDiscount("percent", 10.0)))
+        assertEquals(1_196_000L, u.totalCents)
     }
 }

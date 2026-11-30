@@ -1092,10 +1092,10 @@ class PosApi @Inject constructor(private val client: SupabaseClient) {
      * hands back the same quotes.
      */
     suspend fun issueQuoteAcrossCompanies(draftId: String, key: String): List<String> {
-        val row = client.postgrest.from("documents").select(Columns.raw("template_overrides")) {
+        val row = client.postgrest.from("documents").select(Columns.raw("template_overrides, discount_kind, discount_value")) {
             filter { eq("id", draftId) }
         }.decodeList<JsonObject>().firstOrNull()
-        val discounts = checkoutDiscountsFrom(row?.get("template_overrides"), checkoutPlan(draftId))
+        val discounts = checkoutDiscountsFrom(row?.get("template_overrides"), checkoutPlan(draftId), ownDiscountOf(row))
         return issueCheckout(draftId, key, stockLocationId = null, sessionId = null, discounts = discounts).map { it.id }
     }
 
@@ -1360,7 +1360,7 @@ class PosApi @Inject constructor(private val client: SupabaseClient) {
         }
         // Same steps as the web's issueAcrossCompanies (CheckoutIssue.kt says why each matters).
         val row = client.postgrest.from("documents")
-            .select(Columns.raw("id, number, status, doc_type, total_incl, amount_paid, legal_entity_id, checkout_group_id, template_overrides")) {
+            .select(Columns.raw("id, number, status, doc_type, total_incl, amount_paid, legal_entity_id, checkout_group_id, template_overrides, discount_kind, discount_value")) {
                 filter { eq("id", documentId) }
             }
             .decodeList<JsonObject>().firstOrNull()
@@ -1384,7 +1384,7 @@ class PosApi @Inject constructor(private val client: SupabaseClient) {
                 // the full price and the customer pays more than the quotes they signed.
                 val discounts = row?.get("template_overrides")
                     ?.takeIf { it is JsonObject && it[COMPANY_DISCOUNTS_KEY] != null }
-                    ?.let { overrides -> checkoutDiscountsFrom(overrides, checkoutPlan(documentId)) }
+                    ?.let { overrides -> checkoutDiscountsFrom(overrides, checkoutPlan(documentId), ownDiscountOf(row)) }
                     .orEmpty()
                 issueCheckout(documentId, idempotencyKey, stockLocationId, sessionId, discounts)
             }
@@ -1399,24 +1399,37 @@ class PosApi @Inject constructor(private val client: SupabaseClient) {
      */
     suspend fun fetchSplitVisitDueCents(draftId: String): Long? {
         val row = client.postgrest.from("documents")
-            .select(Columns.raw("status, amount_paid, template_overrides, document_lines(legal_entity_id, qty, unit_price, vat_rate, discount_kind, discount_pct, discount_amount, price_includes_vat)")) {
+            .select(Columns.raw("status, amount_paid, template_overrides, discount_kind, discount_value, document_lines(legal_entity_id, qty, unit_price, vat_rate, discount_kind, discount_pct, discount_amount, price_includes_vat)")) {
                 filter { eq("id", draftId) }
             }
             .decodeList<DraftSplitDto>()
             .firstOrNull() ?: return null
         if (row.status != "draft") return null
+        // Its own bill discount is already in total_incl (one company; issue_document applies it).
+        if (hasOwnDiscount(row.discountKind, row.discountValue)) return null
         val plan = checkoutPlan(draftId)
         val due = splitVisitDueCents(row.lines, plan, checkoutDiscountsFrom(row.templateOverrides, plan)) ?: return null
         return (due - mu.carfection.pos.core.money.rupeesToCents(row.amountPaid)).coerceAtLeast(0)
     }
 
-    /** The per-company discounts stored on a draft (template_overrides), amounts in rupees. */
+    /** The discounts a draft bill will be issued with, by company, amounts in rupees
+     *  ([billDiscountsOf]): the stored per-company ones, or the draft's own. */
     suspend fun fetchStoredCompanyDiscounts(documentId: String): Map<String, mu.carfection.pos.core.data.CompanyDiscountSpec> {
-        val row = client.postgrest.from("documents").select(Columns.raw("template_overrides")) {
+        val row = client.postgrest.from("documents").select(Columns.raw("template_overrides, discount_kind, discount_value, discount_reason, legal_entity_id")) {
             filter { eq("id", documentId) }
         }.decodeList<JsonObject>().firstOrNull()
-        return storedCompanyDiscounts(row?.get("template_overrides"))
+        fun str(k: String) = (row?.get(k) as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content
+        return billDiscountsOf(
+            row?.get("template_overrides"), str("discount_kind"),
+            (row?.get("discount_value") as? kotlinx.serialization.json.JsonPrimitive)?.content?.toDoubleOrNull() ?: 0.0,
+            str("discount_reason"), str("legal_entity_id"),
+        )
     }
+
+    private fun ownDiscountOf(row: JsonObject?): Boolean = hasOwnDiscount(
+        (row?.get("discount_kind") as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content,
+        (row?.get("discount_value") as? kotlinx.serialization.json.JsonPrimitive)?.content?.toDoubleOrNull() ?: 0.0,
+    )
 
     private suspend fun checkoutPlan(documentId: String): List<String> =
         client.postgrest.rpc("checkout_document_ids", buildJsonObject { put("p_document_id", documentId) })

@@ -450,8 +450,13 @@ export function DocumentBuilder({
         return { ...p, blockReason };
       }), [multiCompany, isDraft, state.lines, state.companyDiscounts, state.docType, companyOf, ctx.companies, ctx.posRules.carwashPct, approvedMaxCents]);
   const spanning = parts.length > 1;
+  // A split visit's bill that lost the other company's lines is one company again, but its stored
+  // discount still stands — the issue applies it (discountsForIssue), so it is shown and edited as
+  // that company's, not hidden behind an empty whole-document field.
+  const soleStored = parts.length === 1 && parts[0].discount != null && !(state.docDiscountKind && state.docDiscountValue > 0);
+  const perCompany = spanning || soleStored;
   // The whole-document discount pauses while the draft spans companies (each quote has its own).
-  const docDiscount = !spanning && state.docDiscountKind ? { kind: state.docDiscountKind, value: state.docDiscountValue } : null;
+  const docDiscount = !perCompany && state.docDiscountKind ? { kind: state.docDiscountKind, value: state.docDiscountValue } : null;
   const totals = computeTotals(lineInputs, docDiscount);
   // The database is the authority (app.assert_discount_allowed, raised from inside
   // issue_document) — this mirrors it so the builder can clamp an input and explain
@@ -459,7 +464,7 @@ export function DocumentBuilder({
   // approvedMaxCents comes from the "Ask the owner" dialog below: an owner's PIN,
   // checked server-side, raises the ceiling for this document only — see askOwner().
   const allowance = computeAllowance(lineInputs, docDiscount, approvedMaxCents, ctx.posRules.carwashPct);
-  const discountBlockReason = spanning
+  const discountBlockReason = perCompany
     ? parts.find((p) => p.blockReason)?.blockReason ?? null
     : allowance.overCeiling
     ? `This discount is over the ${formatMUR(allowance.ceilingCents)} allowed on this ${state.docType} — ask the owner.`
@@ -483,7 +488,7 @@ export function DocumentBuilder({
       ? {
           ...state,
           lines: state.lines.filter((l) => companyOf(l) === co.id).map((l) => (co.vatRegistered ? l : { ...l, vatRatePct: 0 })),
-          ...(spanning ? { docDiscountKind: cd?.kind ?? null, docDiscountValue: cd?.value ?? 0 } : {}),
+          ...(perCompany ? { docDiscountKind: cd?.kind ?? null, docDiscountValue: cd?.value ?? 0 } : {}),
         }
       : state;
     const base = toDocumentProps(shown, co ? co.business : ctx.business, {
@@ -502,7 +507,7 @@ export function DocumentBuilder({
     const props = co ? { ...base, vatRegistered: co.vatRegistered } : base;
     return renderToStaticMarkup(<DocumentA4 {...props} />);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [state, ctx, customer, billAddress, readOnly, previewCompanyId, spanning, companyOf, companyById]);
+  }, [state, ctx, customer, billAddress, readOnly, previewCompanyId, perCompany, companyOf, companyById]);
 
   const previewHtml = useMemo(
     () =>
@@ -1462,16 +1467,16 @@ export function DocumentBuilder({
             </div>
           )}
 
-          {spanning && (
+          {perCompany && (
             <>
-              <div className="flex gap-2.5 rounded-[12px] border border-[rgba(43,140,255,0.22)] bg-[rgba(43,140,255,0.08)] px-3.5 py-3">
+              {spanning && <div className="flex gap-2.5 rounded-[12px] border border-[rgba(43,140,255,0.22)] bg-[rgba(43,140,255,0.08)] px-3.5 py-3">
                 <span aria-hidden="true" className="grid size-5 flex-none place-items-center rounded-full border-[1.5px] border-link text-[12px] font-extrabold text-link">i</span>
                 <span className="text-[12.5px] leading-[1.5] text-body">
                   These lines are sold by {parts.length === 2 ? "two" : parts.length} companies, so this becomes{" "}
                   <b className="text-ink-strong">{parts.length} {state.docType}s</b> when you issue or send it. Nothing to choose: each line goes to its company. Discounts are per {state.docType}
                   {state.docDiscountKind && state.docDiscountValue > 0 ? " — the whole-document discount is paused while it is split." : "."}
                 </span>
-              </div>
+              </div>}
               <CompanySplitPanel
                 parts={parts}
                 docType={state.docType}
@@ -1482,7 +1487,7 @@ export function DocumentBuilder({
           )}
 
           {/* totals */}
-          {!spanning && (
+          {!perCompany && (
           <div className="ml-auto w-64 border-t border-line pt-4 text-[13px]">
             {!readOnly && (
               <div className="mb-2 flex items-center gap-2">

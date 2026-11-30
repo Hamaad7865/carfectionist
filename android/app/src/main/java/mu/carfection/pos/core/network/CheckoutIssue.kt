@@ -24,15 +24,40 @@ import mu.carfection.pos.core.money.rupeesToCents
 const val COMPANY_DISCOUNTS_KEY = "companyDiscounts"
 
 /**
- * The per-company discounts stored on a draft, as issue_checkout takes them: only for the
- * companies the split will bill ([plan], from checkout_document_ids, company order), and only
- * when it bills more than one — a stale entry left from an earlier edit is ignored, exactly as
- * the web ignores it. A percent travels as itself; an amount in VAT-inclusive RUPEES.
+ * The per-company discounts stored on a draft, as issue_checkout takes them: those of the
+ * companies the draft still bills ([plan], from checkout_document_ids, company order) — an entry
+ * for a company whose lines have gone is ignored. Applied when only ONE company is left too: a
+ * split visit whose bill lost the other company's lines still owes its remaining quote's discount
+ * (issued without it, Rs 4,600 for a quote signed at Rs 4,140 — TEST sandbox, rolled back,
+ * 2026-11-30). A one-company draft with its OWN bill discount ([ownDiscount]) keeps that one.
+ * Same rule as the web's discountsForIssue. A percent travels as itself; an amount in RUPEES.
  */
-fun checkoutDiscountsFrom(overrides: JsonElement?, plan: List<String>): List<CompanyDiscountSpec> {
-    if (plan.size <= 1) return emptyList()
+fun checkoutDiscountsFrom(overrides: JsonElement?, plan: List<String>, ownDiscount: Boolean = false): List<CompanyDiscountSpec> {
+    if (plan.isEmpty() || (plan.size == 1 && ownDiscount)) return emptyList()
     val stored = storedCompanyDiscounts(overrides)
     return plan.mapNotNull { stored[it] }
+}
+
+/** The draft carries its own bill discount (discount_kind and a value above zero). */
+fun hasOwnDiscount(kind: String?, value: Double): Boolean = kind != null && value > 0
+
+/**
+ * The discounts a draft bill will be issued with, by company, for the bill panel's totals: the
+ * stored per-company ones — or, on a draft with its OWN bill discount, that one under the draft's
+ * company (issue_document applies it; a stored entry beside it is a stale copy).
+ */
+fun billDiscountsOf(
+    overrides: JsonElement?,
+    ownKind: String?,
+    ownValue: Double,
+    ownReason: String?,
+    draftCompanyId: String?,
+): Map<String, CompanyDiscountSpec> {
+    if (hasOwnDiscount(ownKind, ownValue) && (ownKind == "percent" || ownKind == "amount")) {
+        return if (draftCompanyId == null) emptyMap()
+        else mapOf(draftCompanyId to CompanyDiscountSpec(draftCompanyId, ownKind, ownValue, ownReason?.trim()?.takeIf { it.isNotEmpty() }))
+    }
+    return storedCompanyDiscounts(overrides)
 }
 
 /**
@@ -100,7 +125,7 @@ fun inCompanyOrder(bills: List<CheckoutBillDto>, companies: List<CompanyDto>): L
  * stamped with a company outside it goes on the first bill.
  */
 fun splitVisitDueCents(lines: List<DraftSplitLineDto>, plan: List<String>, discounts: List<CompanyDiscountSpec>): Long? {
-    if (plan.size <= 1 || discounts.isEmpty() || lines.isEmpty()) return null
+    if (plan.isEmpty() || discounts.isEmpty() || lines.isEmpty()) return null
     val byCompany = lines.groupBy { l -> l.legalEntityId?.takeIf { it in plan } ?: plan.first() }
     return plan.sumOf { id ->
         val own = byCompany[id].orEmpty()
