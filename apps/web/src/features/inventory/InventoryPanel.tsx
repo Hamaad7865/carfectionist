@@ -3,7 +3,6 @@
 import { attrLabel, pickerMatches } from "@/lib/products/attrs-row";
 import { useEffect, useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import Link from "next/link";
 import { Plus, Minus, SlidersHorizontal } from "lucide-react";
 import { Field, inputCls, FormError } from "@/components/ui/form";
 import { productHistoryAction, recordAdjustmentAction } from "./actions";
@@ -12,6 +11,7 @@ import { pickSalesFloor } from "@/lib/supabase/locations";
 import { onHandAt, roundQty } from "@/lib/stock/balance";
 import { btn } from "@/components/ui/button";
 import { StockApprovalDialog, type PendingAdjustment } from "./StockApprovalDialog";
+import { ReceiptPeek, warmReceipt } from "@/features/documents/ReceiptPeek";
 
 /** The shop's stock-movement vocabulary. Mirror of the tablet's STOCK_REASONS
  *  (android .../feature/stock/StockViewModel.kt) — keep the two in step so the
@@ -300,18 +300,24 @@ export function InventoryPanel({ data, isOwner }: { data: InventoryOpsData; isOw
           rows.map((m) => {
             const st = REF_STYLE[m.refType] ?? { label: m.refType, cls: "bg-sub text-muted" };
             const balCls = m.balanceAfter < 0 ? "text-rose" : "text-body";
-            // The bill behind a sale / credit-note restock — opens it.
+            // The bill behind a sale / credit-note restock — hover peeks its receipt, click opens it.
             const docLink = m.docId ? (
-              <Link
+              <ReceiptPeek
+                docId={m.docId}
                 href={`/sales/${m.docId}`}
-                title={`Open ${m.docNumber ?? "the bill"}`}
+                label={m.docNumber ?? "Bill"}
                 className="num shrink-0 truncate text-[11.5px] font-bold text-link hover:underline"
               >
                 {m.docNumber ?? "Open bill"}
-              </Link>
+              </ReceiptPeek>
             ) : null;
+            const docId = m.docId;
             return (
-              <div key={m.id} className="border-b border-line">
+              <div
+                key={m.id}
+                className="border-b border-line"
+                onPointerEnter={docId ? (e) => { if (e.pointerType === "mouse") void warmReceipt(docId); } : undefined}
+              >
                 {/* Mobile card */}
                 <div className="flex items-start justify-between gap-3 px-4 py-3 md:hidden">
                   <div className="min-w-0 flex-1">
