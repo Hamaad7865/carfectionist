@@ -206,6 +206,11 @@ class TillBillsTest {
         val retry = tillBills(cart, companies, emptyMap(), 30.0, draftCompanyId = services.id)
         assertEquals(listOf(services.id), retry.map { it.company.id })
         assertEquals(listOf(0, 1), retry.single().lineIndexes)
+        // …and at the services company's 0% VAT, as the database stamps it — not the 15% it was
+        // typed with for the main company: Rs 800 + Rs 50, nothing added.
+        assertEquals(850_00L, retry.single().totals.totalCents)
+        assertEquals(0L, combinedTotals(cart, retry).vatCents)
+        assertEquals(listOf(0L, 0L), combinedTotals(cart, retry).lineVatCents)
         // A catalogue line never moves with the draft; an unknown company is ignored.
         assertEquals(services.id, companyIdOf(align, companies, draftCompanyId = tyres.id))
         assertEquals(tyres.id, companyIdOf(typed, companies, draftCompanyId = "gone"))

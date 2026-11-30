@@ -122,8 +122,12 @@ fun tillBills(
         val lines = idx.map { cart[it] }
         val disc = discs[co.id] ?: CompanyDisc()
         val kind = disc.kind
+        // A company that is not VAT-registered charges no VAT on ANY of its lines — the database
+        // stamps them 0% (app.lines_stamp_entity). A typed line carries the VAT of the company it
+        // was typed for; once it lands on this bill (a retry on a services-company draft) its 0%
+        // must show here too, as splitByCompany prices the quote screen's parts.
         val allowance = computeAllowance(
-            lines.map { it.allowanceInput },
+            lines.map { if (co.vatRegistered) it.allowanceInput else it.allowanceInput.copy(vatRatePct = 0.0) },
             docDiscount = kind?.let { DocDiscount(it, if (it == "percent") disc.pct.toDouble() else disc.amtCents.toDouble()) },
             approvedMaxCents = disc.approvedMaxCents,
             carwashPct = carwashPct,
@@ -131,7 +135,7 @@ fun tillBills(
         TillBill(
             company = co,
             lineIndexes = idx,
-            totals = computeDocTotals(lines.map { it.docLine }, kind, disc.pct.toDouble(), disc.amtCents),
+            totals = computeDocTotals(lines.map { billLine(it, co) }, kind, disc.pct.toDouble(), disc.amtCents),
             allowance = allowance,
             blockReason = discountBlockOf(allowance, disc.reason),
             disc = disc,
@@ -139,13 +143,22 @@ fun tillBills(
     }
 }
 
+/** A cart line as [company]'s bill prices it: 0% VAT at a company that is not VAT-registered. */
+private fun billLine(line: CartLine, company: CompanyDto) =
+    if (company.vatRegistered) line.docLine else line.docLine.copy(vatRatePct = 0.0)
+
 /**
  * Every bill's figures as ONE [DocDiscountTotals], so the footer, the pay panel and the slip keep
  * reading a single object. Line figures come from the whole cart in cart order (a line's own
- * amount never depends on the bill discount); the headline figures are the bills' sums.
+ * amount never depends on the bill discount, only on its bill's VAT); the headline figures are
+ * the bills' sums.
  */
 fun combinedTotals(cart: List<CartLine>, bills: List<TillBill>): DocDiscountTotals {
-    val lines = computeDocTotals(cart.map { it.docLine }, null, 0.0, 0)
+    val companyOfLine = bills.flatMap { b -> b.lineIndexes.map { it to b.company } }.toMap()
+    val lines = computeDocTotals(
+        cart.mapIndexed { i, l -> companyOfLine[i]?.let { billLine(l, it) } ?: l.docLine },
+        null, 0.0, 0,
+    )
     return lines.copy(
         orderDiscountInclCents = bills.sumOf { it.totals.orderDiscountInclCents },
         subtotalCents = bills.sumOf { it.totals.subtotalCents },

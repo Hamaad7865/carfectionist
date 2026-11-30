@@ -454,6 +454,14 @@ class TillViewModel @Inject constructor(
         }
     }
 
+    /**
+     * The idempotency key of the cash out not yet confirmed, with what it was for. A failure may
+     * be a LOST RESPONSE after the server recorded it, so tapping again for the same cash out
+     * re-sends the same key and the server hands back the first record instead of debiting the
+     * drawer twice. A different amount, reason or till is a different cash out: a new key.
+     */
+    private var pendingCashOut: Pair<String, String>? = null
+
     /** Petty cash out (Cashmag "Autre"): amount + reason; the server caps it at the drawer. */
     fun cashOut(amountText: String, reason: String) {
         val id = _s.value.session?.id ?: return
@@ -472,9 +480,13 @@ class TillViewModel @Inject constructor(
             return
         }
         _s.value = _s.value.copy(busy = true, error = null, cashOutError = null, notice = null)
+        val what = "$id|$cents|${reason.trim()}"
+        val key = pendingCashOut?.takeIf { it.first == what }?.second ?: java.util.UUID.randomUUID().toString()
+        pendingCashOut = what to key
         viewModelScope.launch {
-            runCatching { till.cashOut(id, cents, reason.trim()) }
+            runCatching { till.cashOut(id, cents, reason.trim(), key) }
                 .onSuccess {
+                    pendingCashOut = null
                     _s.value = _s.value.copy(
                         busy = false,
                         notice = "Cash out recorded — ${formatMUR(cents)} for “${reason.trim()}”",

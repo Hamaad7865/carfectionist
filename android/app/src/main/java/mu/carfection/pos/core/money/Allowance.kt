@@ -74,44 +74,26 @@ fun policyOf(productPolicy: String?, effectiveKind: String?, defaults: PolicyDef
     return if (effectiveKind == "product" || effectiveKind == "consumable") defaults.goods else defaults.service
 }
 
-/** Round to the nearest cent, ties away from zero — the same Math.round + sign
- *  technique [grossCents] already uses; not a second rounding approach. */
-private fun roundHalfAwayFromZero(value: Double): Long {
-    val r = Math.round(Math.abs(value))
-    return if (value < 0) -r else r
+/**
+ * One line's VAT-inclusive figure as the generated columns compute it — through
+ * [computeDocTotals], which is exact (BigDecimal). The old double arithmetic put a true half
+ * cent just under .5 (Rs 1.50 at 33% off: 100.4999…) and measured a cent the database did not.
+ */
+private fun lineInclCents(l: AllowanceLineInput, kind: String, pct: Double, amountCents: Long): Long {
+    val t = computeDocTotals(
+        listOf(DocLineIn(l.qty, l.unitCents, kind, pct, amountCents, l.vatRatePct, l.priceInclusive)),
+        null, 0.0, 0L,
+    )
+    return t.lineExclCents[0] + t.lineVatCents[0]
 }
 
-private fun grossInclCents(l: AllowanceLineInput): Long {
-    // A flagged line's unit IS the gross — no re-derivation, so no drift.
-    if (l.priceInclusive) return roundHalfAwayFromZero(l.qty * l.unitCents)
-    val excl = roundHalfAwayFromZero(l.qty * l.unitCents)
-    return excl + roundHalfAwayFromZero((excl * l.vatRatePct) / 100)
-}
+private fun grossInclCents(l: AllowanceLineInput): Long = lineInclCents(l, "percent", 0.0, 0L)
 
-private fun netInclCents(l: AllowanceLineInput): Long {
-    if (l.priceInclusive) {
-        // The generated columns' inclusive branch: discount the gross, and excl + vat sums
-        // back to it exactly — so the net-incl IS the discounted gross.
-        val grossLine = roundHalfAwayFromZero(l.qty * l.unitCents)
-        return if (l.discountKind == "amount") maxOf(grossLine - l.discountAmountCents, 0L)
-        else roundHalfAwayFromZero(grossLine * (1 - l.discountPct / 100))
-    }
-    val base = l.qty * l.unitCents
-    val excl = if (l.discountKind == "amount")
-        roundHalfAwayFromZero(maxOf(base - l.discountAmountCents / (1 + l.vatRatePct / 100), 0.0))
-    else
-        roundHalfAwayFromZero(base * (1 - l.discountPct / 100))
-    return excl + roundHalfAwayFromZero((excl * l.vatRatePct) / 100)
-}
+private fun netInclCents(l: AllowanceLineInput): Long =
+    lineInclCents(l, l.discountKind, if (l.discountKind == "amount") 0.0 else l.discountPct, if (l.discountKind == "amount") l.discountAmountCents else 0L)
 
-/** The most a single line may be discounted, in VAT-inclusive cents. */
 /** What a line's net comes to at a given percentage off, rounded as the DB rounds. */
-private fun netInclAtPct(l: AllowanceLineInput, pct: Double): Long {
-    // Flagged: a straight percentage of the typed gross, as the SQL computes it.
-    if (l.priceInclusive) return roundHalfAwayFromZero(roundHalfAwayFromZero(l.qty * l.unitCents) * (1 - pct / 100.0))
-    val excl = roundHalfAwayFromZero(l.qty * l.unitCents * (1 - pct / 100.0))
-    return excl + roundHalfAwayFromZero((excl * l.vatRatePct) / 100)
-}
+private fun netInclAtPct(l: AllowanceLineInput, pct: Double): Long = lineInclCents(l, "percent", pct, 0L)
 
 /**
  * The most a single line may be discounted, in VAT-inclusive cents.
@@ -155,7 +137,12 @@ fun computeAllowance(
     val order = when {
         docDiscount == null || docDiscount.value <= 0.0 -> 0L
         docDiscount.kind == "percent" ->
-            minOf(roundHalfAwayFromZero((postLineGross * docDiscount.value) / 100), postLineGross)
+            minOf(
+                java.math.BigDecimal.valueOf(postLineGross)
+                    .multiply(java.math.BigDecimal.valueOf(docDiscount.value).movePointLeft(2))
+                    .setScale(0, java.math.RoundingMode.HALF_UP).longValueExact(),
+                postLineGross,
+            )
         else -> minOf(docDiscount.value.toLong(), postLineGross)
     }
 

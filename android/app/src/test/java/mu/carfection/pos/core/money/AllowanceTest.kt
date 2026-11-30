@@ -41,6 +41,12 @@ class AllowanceTest {
         assertEquals("none", policyOf(null, null))
     }
 
+    @Test
+    fun `measures the discount the database measures - Rs 1,50 at 33 percent removes 57 cents, not 58`() {
+        val a = computeAllowance(listOf(line(unitCents = 150L, discountPct = 33.0)), null)
+        assertEquals(57L, a.actualCents)
+    }
+
     // ── lineAllowanceCents ────────────────────────────────────────────────────
 
     @Test

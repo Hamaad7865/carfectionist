@@ -108,9 +108,11 @@ class TillRepository @Inject constructor(
         api.closeCashSession(sessionId, centsToRupees(closingCountCents))
             .also { _current.value = null; remember(null) }
 
-    /** Petty cash out of the open till — the server audits it and shrinks the expected drawer cash. */
-    suspend fun cashOut(sessionId: String, amountCents: Long, reason: String) =
-        api.recordTillCashOut(sessionId, centsToRupees(amountCents), reason, java.util.UUID.randomUUID().toString())
+    /** Petty cash out of the open till — the server audits it and shrinks the expected drawer cash.
+     *  [idempotencyKey] names the ATTEMPT: a retry after a lost response must send the same one,
+     *  or the drawer is debited twice. */
+    suspend fun cashOut(sessionId: String, amountCents: Long, reason: String, idempotencyKey: String) =
+        api.recordTillCashOut(sessionId, centsToRupees(amountCents), reason, idempotencyKey)
 
     // ── The Cashmag close ───────────────────────────────────────────────────
     /** "Check your cash register before closing": the rows, the expected drawer, the service no. */
