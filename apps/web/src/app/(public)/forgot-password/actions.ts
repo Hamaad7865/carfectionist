@@ -3,6 +3,8 @@
 import { headers } from "next/headers";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { sendPasswordResetEmail } from "@/lib/email";
+import { shopMailName } from "@/lib/email-sender";
+import { publicOrigin } from "@/lib/public-origin";
 
 // "I forgot my password."
 //
@@ -87,11 +89,16 @@ export async function requestPasswordReset(_prev: ForgotState, formData: FormDat
     const tokenHash = (link as any)?.properties?.hashed_token as string | undefined;
     if (linkErr || !tokenHash) return { error: "Something went wrong preparing your link. Try again in a moment." };
 
+    // The mail speaks in the staff member's own shop's name, from its address, and its link
+    // never carries Carfectionist's address to another shop's staff.
+    const { data: shop } = await admin.from("business_settings").select("trading_name, legal_name").eq("id", staff.tenantId).maybeSingle();
     const sent = await sendPasswordResetEmail({
       to: staff.email,
       name: staff.name,
-      link: `${origin}/auth/reset?token_hash=${encodeURIComponent(tokenHash)}`,
+      link: `${publicOrigin(origin, staff.tenantId)}/auth/reset?token_hash=${encodeURIComponent(tokenHash)}`,
       minutes: LINK_MINUTES,
+      tenantId: staff.tenantId,
+      shopName: shopMailName(staff.tenantId, shop?.trading_name || shop?.legal_name),
     });
     // Say so. Claiming success while the mailer is down is how someone ends up
     // refreshing an inbox for an hour.
@@ -105,7 +112,7 @@ export async function requestPasswordReset(_prev: ForgotState, formData: FormDat
 
 /** The account behind an address, active or not — the caller decides what to say. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-async function findStaff(admin: any, emailKey: string): Promise<{ email: string; name: string; isActive: boolean } | null> {
+async function findStaff(admin: any, emailKey: string): Promise<{ email: string; name: string; isActive: boolean; tenantId: string } | null> {
   // auth.users isn't reachable through PostgREST, so the address→user lookup has
   // to go through the admin API. listUsers is paginated; the studio has eight
   // staff, but page through anyway rather than quietly miss the ninth and tell
@@ -117,12 +124,12 @@ async function findStaff(admin: any, emailKey: string): Promise<{ email: string;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const hit = users.find((u: any) => (u.email ?? "").toLowerCase() === emailKey);
     if (hit) {
-      const { data: row } = await admin.from("app_users").select("display_name, is_active").eq("auth_user_id", hit.id).maybeSingle();
-      const staff = row as { display_name: string | null; is_active: boolean } | null;
+      const { data: row } = await admin.from("app_users").select("display_name, is_active, tenant_id").eq("auth_user_id", hit.id).maybeSingle();
+      const staff = row as { display_name: string | null; is_active: boolean; tenant_id: string } | null;
       // An auth user with no staff row is an orphan (the +anesh one, say) — it
       // can't sign in anywhere, so it isn't an account as far as this page cares.
       if (!staff) return null;
-      return { email: hit.email as string, name: staff.display_name || "there", isActive: staff.is_active };
+      return { email: hit.email as string, name: staff.display_name || "there", isActive: staff.is_active, tenantId: staff.tenant_id };
     }
     if (users.length < 200) break;
   }
