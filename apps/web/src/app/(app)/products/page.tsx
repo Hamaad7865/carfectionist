@@ -19,7 +19,7 @@ import { getActiveCompanies } from "@/lib/supabase/queries/companies";
 const tabCls = (on: boolean) =>
   `inline-flex h-[38px] items-center justify-center rounded-[10px] px-4 text-[13px] font-bold ${on ? "grad-brand shadow-brand text-white" : "border border-line-2 bg-card text-body"}`;
 
-export default async function ProductsPage({ searchParams }: { searchParams: Promise<{ tab?: string; archived?: string; low?: string }> }) {
+export default async function ProductsPage({ searchParams }: { searchParams: Promise<{ tab?: string; archived?: string; low?: string; p?: string }> }) {
   const sp = await searchParams;
   // A tyre shop fits stock straight off the shelf: no consumable recipes, so no tab.
   const shop = await getSessionContext();
@@ -54,6 +54,9 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
 
       {tab === "catalogue" && inventory && session && (
         <CataloguePanel
+          // Keyed so a second search hit on this same page starts from that item again.
+          key={sp.p ?? ""}
+          focusId={sp.p}
           products={inventory.rows}
           locations={inventory.locations}
           showArchived={showArchived}

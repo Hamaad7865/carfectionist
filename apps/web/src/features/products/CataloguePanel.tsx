@@ -71,10 +71,12 @@ function StockBadge({ state, floor }: { state: InventoryRow["state"]; floor: str
   );
 }
 
-export function CataloguePanel({ products, locations, showArchived, vatDefault, pricesInclVat, lowOnly = false, tenantId, companies = [] }: { products: InventoryRow[]; locations: StockLocation[]; showArchived: boolean; vatDefault: number; pricesInclVat: boolean; lowOnly?: boolean; tenantId: string; companies?: SoldByOption[] }) {
+export function CataloguePanel({ products, locations, showArchived, vatDefault, pricesInclVat, lowOnly = false, tenantId, companies = [], focusId }: { products: InventoryRow[]; locations: StockLocation[]; showArchived: boolean; vatDefault: number; pricesInclVat: boolean; lowOnly?: boolean; tenantId: string; companies?: SoldByOption[]; /** The top-bar search sent you to this item (/products?p=…). */ focusId?: string }) {
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<InventoryRow | null>(null);
-  const [q, setQ] = useState("");
+  // Arriving from a search hit: the list starts filtered to that item, its row open.
+  const focused = focusId ? products.find((p) => p.id === focusId) : undefined;
+  const [q, setQ] = useState(focused?.name ?? "");
   const [cat, setCat] = useState("");
   const [kind, setKind] = useState<KindFilter>("all");
   // Starts on when the bell sent you here (/products?low=1) — that alert's whole
@@ -148,7 +150,7 @@ export function CataloguePanel({ products, locations, showArchived, vatDefault, 
 
   // Rows open independently — two items can be compared side by side, and closing
   // one doesn't collapse the one you were reading.
-  const [openIds, setOpenIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [openIds, setOpenIds] = useState<ReadonlySet<string>>(() => new Set(focused ? [focused.id] : []));
   const toggleHistory = (id: string) =>
     setOpenIds((prev) => {
       const next = new Set(prev);

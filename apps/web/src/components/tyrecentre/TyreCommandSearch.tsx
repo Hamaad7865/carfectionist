@@ -2,13 +2,15 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { CarFront, FileText, UserRound } from "lucide-react";
+import { CarFront, FileText, Package, UserRound, Wrench } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import type { SearchHit } from "@/app/api/search/route";
 
-const ICON = { invoice: FileText, customer: UserRound, vehicle: CarFront } as const;
-const GROUP: Record<SearchHit["type"], string> = { invoice: "Documents", customer: "Customers", vehicle: "Cars" };
+const ICON = { invoice: FileText, customer: UserRound, vehicle: CarFront, product: Package, service: Wrench } as const;
+const GROUP: Record<SearchHit["type"], string> = { invoice: "Documents", customer: "Customers", vehicle: "Cars", product: "Products", service: "Services" };
+/** The order the groups are listed in, everywhere. */
+export const SEARCH_ORDER = ["invoice", "customer", "vehicle", "product", "service"] as const;
 
 /** Live results from /api/search (RLS-scoped) for a typed query, debounced. */
 export function useSearchHits(q: string): { hits: SearchHit[]; loading: boolean } {
@@ -44,14 +46,14 @@ export function useSearchHits(q: string): { hits: SearchHit[]; loading: boolean 
 export const SEARCH_ICON = ICON;
 export const SEARCH_GROUP = GROUP;
 
-/** ⌘K / Ctrl+K anywhere: documents, customers and cars, via the same /api/search the
+/** ⌘K / Ctrl+K anywhere: documents, customers, cars, products and services, via the same /api/search the
  *  Carfectionist topbar uses (RLS-scoped). The server already filtered, so cmdk doesn't. */
 export function TyreCommandSearch({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
   const router = useRouter();
   const [q, setQ] = useState("");
   const { hits, loading } = useSearchHits(q);
 
-  const groups = (["invoice", "customer", "vehicle"] as const)
+  const groups = SEARCH_ORDER
     .map((type) => ({ type, items: hits.filter((h) => h.type === type) }))
     .filter((g) => g.items.length > 0);
 
@@ -65,11 +67,11 @@ export function TyreCommandSearch({ open, onOpenChange }: { open: boolean; onOpe
     >
       <DialogHeader className="sr-only">
         <DialogTitle>Search</DialogTitle>
-        <DialogDescription>Find a document, customer or car</DialogDescription>
+        <DialogDescription>Find a document, customer, car, product or service</DialogDescription>
       </DialogHeader>
       <DialogContent className="overflow-hidden rounded-[20px] p-0 sm:max-w-[560px]" showCloseButton={false}>
         <Command shouldFilter={false} className="[&_[cmdk-group-heading]]:font-mono [&_[cmdk-group-heading]]:text-[10.5px] [&_[cmdk-group-heading]]:uppercase [&_[cmdk-group-heading]]:tracking-[0.08em] [&_[cmdk-group-heading]]:text-tc-fainter">
-          <CommandInput value={q} onValueChange={setQ} placeholder="Search invoices, customers or a plate…" className="h-12 text-[14px]" />
+          <CommandInput value={q} onValueChange={setQ} placeholder="Search invoices, customers, a plate or a product…" className="h-12 text-[14px]" />
           <CommandList className="max-h-[360px]">
             {q.trim().length >= 2 && !loading && <CommandEmpty>Nothing matches “{q.trim()}”.</CommandEmpty>}
             {groups.map((g) => (

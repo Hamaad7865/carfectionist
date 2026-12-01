@@ -22,7 +22,7 @@ import {
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useLiveNotifications } from "@/components/shell/Topbar";
 import { breadcrumbTrail, NEW_SALE_HREF, type TcNav } from "@/lib/tyrecentre/nav";
-import { SEARCH_GROUP, SEARCH_ICON, useSearchHits } from "./TyreCommandSearch";
+import { SEARCH_GROUP, SEARCH_ICON, SEARCH_ORDER, useSearchHits } from "./TyreCommandSearch";
 import { TyreThemeMenu } from "./TyreThemeMenu";
 
 /** Inline search in the bar: Easy UI's expandable pill, with live results under it. */
@@ -51,7 +51,7 @@ function BarSearch({ inputRef }: { inputRef: React.RefObject<HTMLInputElement | 
     >
       <ExpandableSearch
         inputRef={inputRef}
-        placeholder="Invoice no., customer or plate…"
+        placeholder="Invoice, customer, plate or product…"
         collapsedWidth={190}
         expandedWidth={320}
         onSearch={(v) => {
@@ -84,7 +84,7 @@ function BarSearch({ inputRef }: { inputRef: React.RefObject<HTMLInputElement | 
           {hits.length === 0 ? (
             <p className="px-3 py-6 text-center text-[13px] text-tc-faint">{loading ? "Searching…" : `Nothing matches “${q.trim()}”.`}</p>
           ) : (
-            (["invoice", "customer", "vehicle"] as const).map((type) => {
+            SEARCH_ORDER.map((type) => {
               const group = hits.filter((h) => h.type === type);
               if (group.length === 0) return null;
               const Icon = SEARCH_ICON[type];
@@ -120,7 +120,7 @@ function BarSearch({ inputRef }: { inputRef: React.RefObject<HTMLInputElement | 
 }
 
 const SHORTCUTS: { keys: string[]; what: string }[] = [
-  { keys: ["Ctrl", "K"], what: "Search invoices, customers and cars" },
+  { keys: ["Ctrl", "K"], what: "Search invoices, customers, cars and products" },
   { keys: ["F2"], what: "Start a new sale" },
   { keys: ["/"], what: "Search the catalogue (on New sale)" },
   { keys: ["Ctrl", "B"], what: "Show or hide the menu" },
@@ -153,7 +153,7 @@ export function TyreTopbar({
     const all: TourStep[] = [
       { title: `Welcome to ${shop || "the back office"}`, body: "A quick look around — it takes under a minute. Use the arrow keys or Next." },
       { target: '[data-tour="sidebar"]', title: "Your menu", body: "Everything lives here: sales, jobs, customers, stock and the till. Ctrl+B folds it away.", placement: "right" },
-      { target: '[data-tour="search"]', title: "Find anything", body: "Type an invoice number, a customer's name or a plate. Ctrl+K opens the full search.", placement: "bottom" },
+      { target: '[data-tour="search"]', title: "Find anything", body: "Type an invoice number, a customer's name, a plate or a product. Ctrl+K opens the full search.", placement: "bottom" },
       { target: '[data-tour="new-sale"]', title: "Ring up a sale", body: "Tyres, parts and services in one cart. F2 gets you there from any screen.", placement: "bottom" },
       { target: '[data-tour="stats"]', title: "Your numbers", body: "The last 30 days against the 30 before. Hover a card to read any single day.", placement: "bottom" },
       { target: '[data-tour="notifications"]', title: "What needs you", body: "Unpaid invoices, low stock and new enquiries. Clear one once you've seen it.", placement: "bottom" },

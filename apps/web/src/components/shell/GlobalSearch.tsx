@@ -2,13 +2,13 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Search, FileText, User, Car, CornerDownLeft, ArrowLeft, X } from "lucide-react";
+import { Search, FileText, User, Car, Package, Wrench, CornerDownLeft, ArrowLeft, X } from "lucide-react";
 import type { SearchHit } from "@/app/api/search/route";
 import { useBackToClose } from "./useBackToClose";
 
 // The real global search: type → (after a short pause) ask /api/search → show a
 // dropdown → arrow keys + Enter, or click, to go there. ⌘K / Ctrl-K focuses it.
-const ICON = { invoice: FileText, customer: User, vehicle: Car };
+const ICON = { invoice: FileText, customer: User, vehicle: Car, product: Package, service: Wrench };
 
 export function GlobalSearch() {
   const router = useRouter();
@@ -97,7 +97,7 @@ export function GlobalSearch() {
           onChange={(e) => setQ(e.target.value)}
           onFocus={() => q.trim().length >= 2 && setOpen(true)}
           onKeyDown={onKeyDown}
-          placeholder="Search invoices, customers, vehicles…"
+          placeholder="Search invoices, customers, vehicles, products…"
           className="min-w-0 flex-1 bg-transparent text-[13px] font-medium text-ink outline-none placeholder:text-faint"
         />
         <span className="num rounded-[5px] border border-line-2 px-1.5 py-0.5 text-[10px] text-fainter">⌘K</span>
@@ -243,7 +243,7 @@ export function MobileSearch() {
                 type="search"
                 enterKeyHint="search"
                 autoComplete="off"
-                placeholder="Invoice, customer, plate…"
+                placeholder="Invoice, customer, plate, product…"
                 className="min-w-0 flex-1 bg-transparent text-[16px] font-medium text-ink outline-none placeholder:text-faint"
               />
               {q && (
@@ -256,7 +256,7 @@ export function MobileSearch() {
 
           <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
             {term.length < 2 ? (
-              <p className="px-6 py-10 text-center text-[13.5px] text-faint">Type at least two letters — an invoice number, a name, a phone or a number plate.</p>
+              <p className="px-6 py-10 text-center text-[13.5px] text-faint">Type at least two letters — an invoice number, a name, a phone, a number plate or a product.</p>
             ) : loading && hits.length === 0 ? (
               <p className="px-6 py-10 text-center text-[13.5px] text-faint">Searching…</p>
             ) : hits.length === 0 ? (

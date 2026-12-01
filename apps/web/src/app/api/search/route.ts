@@ -1,14 +1,16 @@
 import { getSessionContext } from "@/lib/auth/session";
+import { hasModule, hiddenModulesFor } from "@/lib/auth/roles";
 import { createClient } from "@/lib/supabase/server";
 
 // Global search: the browser calls GET /api/search?q=… as you type, and this
-// looks across invoices/quotes, customers and vehicles. It runs the query as the
+// looks across invoices/quotes, customers, vehicles and the catalogue (products
+// and services — only for staff who can open Products). It runs the query as the
 // logged-in user, so row-level security limits results to their own tenant — we
 // never have to filter by tenant ourselves.
 export const dynamic = "force-dynamic";
 
 export interface SearchHit {
-  type: "invoice" | "customer" | "vehicle";
+  type: "invoice" | "customer" | "vehicle" | "product" | "service";
   id: string;
   label: string;
   sub: string;
@@ -31,8 +33,13 @@ export async function GET(req: Request) {
   const plate = q.toUpperCase().replace(/[^A-Z0-9]/g, ""); // matches plate_normalized
   const sb = await createClient();
 
-  // 3. Three lookups at once (Promise.all = run in parallel, not one-after-another).
-  const [docs, customers, vehicles] = await Promise.all([
+  // The catalogue only for someone the Products page would let in — the same
+  // two checks requireModule("/products") makes.
+  const canSeeCatalogue =
+    hasModule(session.role, session.modules, "/products") && !hiddenModulesFor(session.tenantId).includes("/products");
+
+  // 3. Four lookups at once (Promise.all = run in parallel, not one-after-another).
+  const [docs, customers, vehicles, products] = await Promise.all([
     sb
       .from("documents")
       .select("id, number, doc_type, status, customers(name)")
@@ -52,9 +59,18 @@ export async function GET(req: Request) {
           .ilike("plate_normalized", `%${plate}%`)
           .limit(6)
       : Promise.resolve({ data: [] }),
+    canSeeCatalogue
+      ? sb
+          .from("products")
+          .select("id, name, kind, category, sku, barcode")
+          .eq("is_active", true) // the catalogue page lists active items only
+          .or(`name.ilike.${like},sku.ilike.${like},barcode.ilike.${like}`)
+          .order("name")
+          .limit(8)
+      : Promise.resolve({ data: [] }),
   ]);
 
-  // 4. Fold the three shapes into one common result shape the UI can render.
+  // 4. Fold the four shapes into one common result shape the UI can render.
   const hits: SearchHit[] = [];
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -85,6 +101,17 @@ export async function GET(req: Request) {
       label: v.plate,
       sub: [v.make, v.model].filter(Boolean).join(" ") || "Vehicle",
       href: `/contacts?c=${v.customer_id}`,
+    });
+  }
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  for (const p of (products.data ?? []) as any[]) {
+    const service = p.kind === "service";
+    hits.push({
+      type: service ? "service" : "product",
+      id: p.id,
+      label: p.name,
+      sub: [service ? "Service" : "Product", p.category, p.sku].filter(Boolean).join(" · "),
+      href: `/products?p=${p.id}`,
     });
   }
 
