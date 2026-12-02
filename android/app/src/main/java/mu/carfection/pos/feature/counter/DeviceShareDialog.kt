@@ -84,8 +84,12 @@ internal fun DeviceShareDialog(s: CounterUiState, vm: CounterViewModel, target: 
             if (digits != null) Text("Will open the chat with +$digits", color = TextMuted, fontFamily = Barlow, fontSize = 12.5.sp)
 
             val message = s.shareError ?: when (val o = outcome) {
-                is WhatsAppShare.Outcome.Opened ->
-                    "WhatsApp is open on this customer. Tap Send there. If it says the number isn’t on WhatsApp, use another way below — Print stays on this screen."
+                is WhatsAppShare.Outcome.Opened -> when (o.pkg) {
+                    WhatsAppShare.BUSINESS, WhatsAppShare.CONSUMER ->
+                        "WhatsApp is open on this customer. Tap Send there. If it says the number isn’t on WhatsApp, use another way below — Print stays on this screen."
+                    "wa.me" -> "Opened the message only (no PDF). Tap Send there — Print stays on this screen."
+                    else -> "Pick where to send the PDF. Print stays on this screen."
+                }
                 WhatsAppShare.Outcome.NotInstalled ->
                     "WhatsApp isn’t installed on this tablet. Install WhatsApp Business, or share another way."
                 is WhatsAppShare.Outcome.Failed -> "WhatsApp wouldn’t take the invoice (${o.message}). Share another way."
