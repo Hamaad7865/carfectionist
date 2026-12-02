@@ -461,7 +461,9 @@ export function DocumentA4(props: DocumentA4Props) {
         )}
 
         {/* Terms */}
-        {sections.terms && terms.length > 0 && (
+        {/* Not on a receipt: the shop's terms speak of quote validity and overdue interest,
+            which mean nothing once the bill is settled (owner, 2026-12-02). */}
+        {!paid && sections.terms && terms.length > 0 && (
           <div style={s.section}>
             <div style={s.sectionLabel}>Terms and Conditions</div>
             <ol style={{ margin: 0, paddingLeft: "16px", color: LINE_LABEL }}>

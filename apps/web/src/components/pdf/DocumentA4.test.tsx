@@ -351,8 +351,9 @@ describe("DocumentA4 — a fully paid invoice prints as the receipt", () => {
     expect(html).toContain("Balance due");
     // The totals a receipt states are the invoice's own.
     expect(html).toContain("MUR 88,780.00");
-    // Nobody needs the bank account once it is paid.
+    // Nobody needs the bank account — or quote/overdue terms — once it is paid.
     expect(html).not.toContain("Bank Details");
+    expect(html).not.toContain("Terms and Conditions");
   });
 
   it("says Invoice No # (not VAT) for a company that is not VAT-registered", () => {
@@ -365,6 +366,7 @@ describe("DocumentA4 — a fully paid invoice prints as the receipt", () => {
     const html = renderToStaticMarkup(<DocumentA4 {...inv} paid={null} />);
     expect(html).toContain(">Invoice</h1>");
     expect(html).toContain("Bank Details");
+    expect(html).toContain("Terms and Conditions");
     expect(html).not.toContain("Balance due");
   });
 
