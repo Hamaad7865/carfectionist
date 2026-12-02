@@ -96,32 +96,58 @@ class LaptopPrintViewModel @Inject constructor(private val api: PrintJobApi) : V
  * visit) to the shop's A4 printer on the laptop, and says how it went underneath.
  */
 @Composable
-fun PrintOnLaptopButton(documentId: String?, group: Boolean, modifier: Modifier = Modifier, fillWidth: Boolean = false) {
+fun PrintOnLaptopButton(
+    documentId: String?,
+    group: Boolean,
+    modifier: Modifier = Modifier,
+    fillWidth: Boolean = false,
+    /** false = the screen shows [PrintOnLaptopStatus] itself, e.g. full width under a row of keys. */
+    showStatus: Boolean = true,
+    /** Draw the key in the screen's own style (label, enabled, onClick); null = the outlined default. */
+    key: (@Composable (label: String, enabled: Boolean, onClick: () -> Unit) -> Unit)? = null,
+) {
     val vm: LaptopPrintViewModel = hiltViewModel(key = "laptop-print")
     vm.bind(documentId)
     val s by vm.state.collectAsState()
     val enabled = documentId != null && s != LaptopPrint.Sending
+    val label = if (s == LaptopPrint.Sending) "Sending…" else "Print on laptop"
+    val onClick = { documentId?.let { vm.print(it, group) }; Unit }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        Box(
+        if (key != null) key(label, enabled, onClick)
+        else Box(
             (if (fillWidth) Modifier.fillMaxWidth() else Modifier).height(48.dp).border(1.dp, Hairline, RoundedCornerShape(12.dp))
-                .clickable(enabled = enabled) { documentId?.let { vm.print(it, group) } }
+                .clickable(enabled = enabled, onClick = onClick)
                 .padding(horizontal = 18.dp),
             contentAlignment = Alignment.Center,
         ) {
             Text(
-                if (s == LaptopPrint.Sending) "Sending…" else "Print on laptop",
+                label,
                 fontFamily = Barlow, fontWeight = FontWeight.Bold, fontSize = 14.5.sp,
                 color = if (enabled) TextSecondary else TextMuted,
+                maxLines = 1,
             )
         }
-        val (text, color) = when (val x = s) {
-            LaptopPrint.Idle, LaptopPrint.Sending -> null to TextMuted
-            is LaptopPrint.Waiting ->
-                (if (x.offline) "Queued — the laptop is off or asleep; it prints when it is back"
-                else if (x.count > 1) "Sent ${x.count} invoices to the laptop…" else "Sent to the laptop…") to Warning
-            is LaptopPrint.Printed -> (if (x.count > 1) "Printed all ${x.count} on the laptop" else "Printed on the laptop") to Success
-            is LaptopPrint.Failed -> x.message to Danger
-        }
-        text?.let { Text(it, fontFamily = Barlow, fontWeight = FontWeight.SemiBold, fontSize = 12.5.sp, color = color) }
+        if (showStatus) StatusLine(s)
     }
+}
+
+/** How the last "Print on laptop" went — the same state as the key on this screen. */
+@Composable
+fun PrintOnLaptopStatus(modifier: Modifier = Modifier) {
+    val vm: LaptopPrintViewModel = hiltViewModel(key = "laptop-print")
+    val s by vm.state.collectAsState()
+    Box(modifier) { StatusLine(s) }
+}
+
+@Composable
+private fun StatusLine(s: LaptopPrint) {
+    val (text, color) = when (val x = s) {
+        LaptopPrint.Idle, LaptopPrint.Sending -> null to TextMuted
+        is LaptopPrint.Waiting ->
+            (if (x.offline) "Queued — the laptop is off or asleep; it prints when it is back"
+            else if (x.count > 1) "Sent ${x.count} invoices to the laptop…" else "Sent to the laptop…") to Warning
+        is LaptopPrint.Printed -> (if (x.count > 1) "Printed all ${x.count} on the laptop" else "Printed on the laptop") to Success
+        is LaptopPrint.Failed -> x.message to Danger
+    }
+    text?.let { Text(it, fontFamily = Barlow, fontWeight = FontWeight.SemiBold, fontSize = 12.5.sp, color = color) }
 }

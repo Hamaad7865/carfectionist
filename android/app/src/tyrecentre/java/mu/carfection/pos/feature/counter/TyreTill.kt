@@ -39,6 +39,7 @@ import androidx.compose.material.icons.outlined.CallSplit
 import androidx.compose.material.icons.outlined.Category
 import androidx.compose.material.icons.outlined.CenterFocusStrong
 import androidx.compose.material.icons.outlined.Chat
+import androidx.compose.material.icons.outlined.Computer
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
@@ -755,7 +756,55 @@ private fun FooterKey(t: String, icon: ImageVector, tint: Color, modifier: Modif
     val c = if (enabled) tint else TextMuted
     Icon(icon, contentDescription = null, tint = c, modifier = Modifier.size(17.dp))
     Spacer(Modifier.width(7.dp))
-    Text(t, color = c, fontFamily = Barlow, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+    // One line, always: a label too wide for its key (large system text, two keys a row)
+    // steps its size down to fit — down to 11sp, then ellipsis — instead of wrapping and
+    // being cut off by the 46dp key.
+    var size by remember(t) { mutableStateOf(15f) }
+    Text(
+        t, color = c, fontFamily = Barlow, fontWeight = FontWeight.SemiBold, fontSize = size.sp,
+        maxLines = 1, softWrap = false, overflow = if (size <= 11f) TextOverflow.Ellipsis else TextOverflow.Clip,
+        onTextLayout = { if (it.didOverflowWidth && size > 11f) size -= 1f },
+    )
+}
+
+/** The paid screen's action keys, two a row (an odd last one takes the whole row). */
+@Composable
+private fun PaidKeyGrid(keys: List<@Composable (Modifier) -> Unit>) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        keys.chunked(2).forEach { pair ->
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                pair.forEach { k -> k(Modifier.weight(1f)) }
+            }
+        }
+    }
+}
+
+/** The paid-screen keys at the real column width (410dp card − 2×24dp padding), at the
+ *  normal and a large system text size. Debug: am start -n <pkg>/androidx.compose.ui.tooling.PreviewActivity
+ *  --es composable mu.carfection.pos.feature.counter.TyreTillKt.PaidKeysPreview */
+@androidx.compose.ui.tooling.preview.Preview(widthDp = 420, showBackground = true)
+@Composable
+internal fun PaidKeysPreview() {
+    val keys = listOf<@Composable (Modifier) -> Unit>(
+        { m -> FooterKey("Print again", Icons.Outlined.Print, TextPrimary, m, enabled = true) {} },
+        { m -> FooterKey("Print on laptop", Icons.Outlined.Computer, TextPrimary, m, enabled = true) {} },
+        { m -> FooterKey("Send on WhatsApp", Icons.Outlined.Chat, TextPrimary, m, enabled = true) {} },
+        { m -> FooterKey("Email", Icons.Outlined.Email, TextPrimary, m, enabled = true) {} },
+    )
+    Column(Modifier.background(CardBg).padding(16.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+        listOf(1f, 1.15f, 1.3f).forEach { scale ->
+            val d = androidx.compose.ui.platform.LocalDensity.current
+            androidx.compose.runtime.CompositionLocalProvider(
+                androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(d.density, scale),
+            ) {
+                Column(Modifier.width(362.dp)) {
+                    Text("Text size ×$scale", color = TextSecondary, fontSize = 11.sp)
+                    Spacer(Modifier.height(6.dp))
+                    PaidKeyGrid(keys)
+                }
+            }
+        }
+    }
 }
 
 /** A hand-typed line, billed by the company picked under "Billed by" — the main one to start
@@ -959,27 +1008,35 @@ internal fun TyrePaid(s: CounterUiState, vm: CounterViewModel) {
             var shareTarget by remember { mutableStateOf<DeviceShareTarget?>(null) }
             var emailTarget by remember { mutableStateOf<DeviceShareTarget?>(null) }
             val shareScope = androidx.compose.runtime.rememberCoroutineScope()
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FooterKey("Print again", Icons.Outlined.Print, TextPrimary, Modifier.weight(1f), enabled = slips.isNotEmpty()) { vm.reprint() }
-                if (s.whatsapp) FooterKey("WhatsApp", Icons.Outlined.Chat, TextPrimary, Modifier.weight(1f), enabled = result.offlineRef == null && !s.busy) { sendOpen = true }
-                if (s.deviceShare) FooterKey("Send on WhatsApp", Icons.Outlined.Chat, TextPrimary, Modifier.weight(1.4f), enabled = result.offlineRef == null && !s.busy) {
-                    shareScope.launch { shareTarget = vm.paidShareTarget() }
+            // Two keys a row, so every label fits on one line on the tablet (three in a row
+            // wrapped "Print again" and "Send on WhatsApp" and cut them off, 2026-12-02).
+            val keys = buildList<@Composable (Modifier) -> Unit> {
+                add { m -> FooterKey("Print again", Icons.Outlined.Print, TextPrimary, m, enabled = slips.isNotEmpty()) { vm.reprint() } }
+                // The A4 invoices on the laptop's printer — every company's bill of the sale.
+                // An offline sale has no invoice yet.
+                if (result.offlineRef == null) add { m ->
+                    mu.carfection.pos.ui.PrintOnLaptopButton(
+                        documentId = result.invoiceId,
+                        group = bills.size > 1,
+                        modifier = m,
+                        showStatus = false,
+                        key = { label, enabled, onClick -> FooterKey(label, Icons.Outlined.Computer, TextPrimary, Modifier.fillMaxWidth(), enabled = enabled, onClick = onClick) },
+                    )
                 }
-                if (s.deviceShare) FooterKey("Email", Icons.Outlined.Email, TextPrimary, Modifier.weight(1f), enabled = result.offlineRef == null && !s.busy) {
-                    shareScope.launch { emailTarget = vm.paidShareTarget() }
+                if (s.whatsapp) add { m -> FooterKey("WhatsApp", Icons.Outlined.Chat, TextPrimary, m, enabled = result.offlineRef == null && !s.busy) { sendOpen = true } }
+                if (s.deviceShare) add { m ->
+                    FooterKey("Send on WhatsApp", Icons.Outlined.Chat, TextPrimary, m, enabled = result.offlineRef == null && !s.busy) {
+                        shareScope.launch { shareTarget = vm.paidShareTarget() }
+                    }
+                }
+                if (s.deviceShare) add { m ->
+                    FooterKey("Email", Icons.Outlined.Email, TextPrimary, m, enabled = result.offlineRef == null && !s.busy) {
+                        shareScope.launch { emailTarget = vm.paidShareTarget() }
+                    }
                 }
             }
-            // The A4 invoices on the laptop's printer — every company's bill of the sale.
-            // An offline sale has no invoice yet.
-            if (result.offlineRef == null) {
-                Spacer(Modifier.height(8.dp))
-                mu.carfection.pos.ui.PrintOnLaptopButton(
-                    documentId = result.invoiceId,
-                    group = bills.size > 1,
-                    modifier = Modifier.fillMaxWidth(),
-                    fillWidth = true,
-                )
-            }
+            PaidKeyGrid(keys)
+            if (result.offlineRef == null) mu.carfection.pos.ui.PrintOnLaptopStatus(Modifier.fillMaxWidth().padding(top = 6.dp))
             Spacer(Modifier.height(10.dp))
             Row(
                 Modifier.fillMaxWidth().height(62.dp).background(Accent, RoundedCornerShape(14.dp)).clickable { vm.startNextSale() },
