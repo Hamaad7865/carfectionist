@@ -14,7 +14,9 @@ import { setProductPriceAction } from "@/features/products/actions";
 import { getReceiptDataAction } from "./receipt-action";
 import type { ReceiptData } from "@/lib/supabase/queries/receipt";
 import { btn, btnBase } from "@/components/ui/button";
-import { useWhatsApp } from "@/components/shell/ShopFeatures";
+import { useDeviceWhatsAppShare, useWhatsApp } from "@/components/shell/ShopFeatures";
+import { DeviceWhatsAppShare } from "@/components/DeviceWhatsAppShare";
+import { shareCaption } from "@/lib/whatsapp-share";
 import { OwnerOverrideDialog } from "@/features/documents/OwnerOverrideDialog";
 import {
   EMPTY_BASKET,
@@ -66,6 +68,7 @@ export function CounterSale({
   pricesInclVat?: boolean;
 }) {
   const whatsapp = useWhatsApp();
+  const deviceShare = useDeviceWhatsAppShare(); // tyre centre: wa.me on the customer's number, no server send
   const router = useRouter();
   const [q, setQ] = useState("");
   // The product someone is trying to sell that has no price yet.
@@ -288,6 +291,15 @@ export function CounterSale({
               <Download size={16} /> PDF
             </a>
           </div>
+          {deviceShare && (
+            <div className="mt-3 max-w-[360px]">
+              <DeviceWhatsAppShare
+                caption={shareCaption({ shopName: receipt?.studioName ?? "", invoices: [{ number: done.number }], totalCents: done.totalCents })}
+                inputClassName="h-10 w-full rounded-[10px] border border-line-2 bg-sub px-3 text-[13px] text-ink outline-none focus:border-brand"
+                buttonClassName={btn("subtle", "lg", "gap-2 w-full justify-center")}
+              />
+            </div>
+          )}
 
           <div className="mt-6 flex items-center justify-between rounded-[14px] border border-line bg-sub px-4 py-3">
             <div className="flex min-w-0 items-center gap-3">

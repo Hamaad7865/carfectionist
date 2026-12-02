@@ -152,4 +152,14 @@ export function hasWhatsApp(tenantId: string | null | undefined): boolean {
   return !!tenantId && !isTyreShop(tenantId);
 }
 
+/** The tyre centre's own way to WhatsApp a customer: the cashier taps Send in the WhatsApp app
+ *  on THEIR device (the tablet's WhatsApp Business, or wa.me on the web), on the shop's own
+ *  number. No server ever sends it, so it never touches the deployment's WhatsApp number that
+ *  [hasWhatsApp] guards — which is why that gate stays shut for the tyre centre. Unknown tenant
+ *  reads as false (the opposite of the tablet's hasWhatsApp), so nothing new shows for anyone
+ *  else. The tablet mirrors this (core/data/TenantFeatures.kt). */
+export function hasDeviceWhatsAppShare(tenantId: string | null | undefined): boolean {
+  return !!tenantId && isTyreShop(tenantId);
+}
+
 export const NO_WHATSAPP = "WhatsApp isn't offered for this business.";

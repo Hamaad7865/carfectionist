@@ -4,7 +4,9 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Printer, Download, Share2, ChevronDown, Mail, MessageCircle, Link2, Check } from "lucide-react";
 import { btn } from "@/components/ui/button";
-import { useWhatsApp } from "@/components/shell/ShopFeatures";
+import { useDeviceWhatsAppShare, useWhatsApp } from "@/components/shell/ShopFeatures";
+import { DeviceWhatsAppShare } from "@/components/DeviceWhatsAppShare";
+import { shareCaption } from "@/lib/whatsapp-share";
 import { publicDocLinkAction } from "./actions";
 import { SendDocumentDialog } from "./SendDocumentDialog";
 
@@ -16,6 +18,9 @@ import { SendDocumentDialog } from "./SendDocumentDialog";
 export function DocumentShareBar({
   documentId,
   number,
+  defaultPhone,
+  shopName,
+  totalCents,
   onBeforeSend,
   onSent,
   onIssued,
@@ -25,6 +30,9 @@ export function DocumentShareBar({
   // kept for call-site compatibility; the sheet loads contacts itself
   defaultEmail?: string | null;
   defaultPhone?: string | null;
+  /** With [totalCents] and an issued [number]: the words of the tyre centre's "Send on WhatsApp". */
+  shopName?: string;
+  totalCents?: number;
   /** Run before the send sheet opens — the builder flushes its pending autosave
    *  here, so the customer is never sent the PDF of a stale draft. Return false
    *  to abort (the save failed). */
@@ -37,6 +45,7 @@ export function DocumentShareBar({
 }) {
   const router = useRouter();
   const whatsapp = useWhatsApp();
+  const deviceShare = useDeviceWhatsAppShare(); // tyre centre: wa.me on the customer's number, never a server send
   const [menuOpen, setMenuOpen] = useState(false);
   const [dialog, setDialog] = useState<null | "email" | "whatsapp">(null);
   const [copied, setCopied] = useState(false);
@@ -109,6 +118,17 @@ export function DocumentShareBar({
             </div>
           )}
         </div>
+
+        {deviceShare && number && shopName && totalCents != null && (
+          <DeviceWhatsAppShare
+            inline
+            initialPhone={defaultPhone}
+            caption={shareCaption({ shopName, invoices: [{ number }], totalCents })}
+            inputClassName="h-9 w-[190px] rounded-[10px] border border-line-2 bg-sub px-3 text-[13px] text-ink outline-none focus:border-brand"
+            buttonClassName={btn()}
+            label="Send on WhatsApp"
+          />
+        )}
       </div>
 
       {copied && (

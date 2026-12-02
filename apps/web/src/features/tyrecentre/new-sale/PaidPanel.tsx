@@ -5,7 +5,9 @@ import { Check, MessageCircle, Plus, Printer } from "lucide-react";
 import { knobPill } from "@/components/tyrecentre/tc";
 import { formatAmount, formatMUR } from "@/lib/money";
 import { entityColours } from "@/lib/tyrecentre/entity-colours";
-import { useWhatsApp } from "@/components/shell/ShopFeatures";
+import { useDeviceWhatsAppShare, useWhatsApp } from "@/components/shell/ShopFeatures";
+import { DeviceWhatsAppShare } from "@/components/DeviceWhatsAppShare";
+import { shareCaption } from "@/lib/whatsapp-share";
 
 /** One company's invoice of the sale, as issued. */
 export interface PaidBill {
@@ -29,6 +31,8 @@ export interface PaidSale {
   methodLabel: string;
   companyName: string;
   customerName: string;
+  /** The picked customer's phone, to prefill "Send on WhatsApp". */
+  customerPhone?: string | null;
 }
 
 /** After the charge (DESIGN-SPEC §6.5, web): what was paid, the change to give, and the
@@ -38,6 +42,8 @@ export function PaidPanel({ sale, onNewSale }: { sale: PaidSale; onNewSale: () =
   const many = bills.length > 1;
   // A shop with no WhatsApp (the tyre centre, roles.ts hasWhatsApp) gets Print alone.
   const whatsapp = useWhatsApp();
+  // The tyre centre's own way: WhatsApp opens on the customer's chat (wa.me), the cashier taps Send.
+  const deviceShare = useDeviceWhatsAppShare();
   const shareWhatsApp = () => {
     const text = [
       ...bills.map((b) => `${b.companyName} — Receipt ${b.number ?? ""}${many ? ` · ${formatMUR(b.totalCents)}` : ""}`.trim()),
@@ -82,7 +88,17 @@ export function PaidPanel({ sale, onNewSale }: { sale: PaidSale; onNewSale: () =
         </Link>
       )}
 
-      <div className={`mt-auto grid ${whatsapp ? "grid-cols-2" : "grid-cols-1"} gap-2 pt-6`}>
+      {deviceShare && (
+        <div className="mt-auto pt-6">
+          <DeviceWhatsAppShare
+            initialPhone={sale.customerPhone}
+            caption={shareCaption({ shopName: sale.companyName, invoices: bills, totalCents: sale.totalCents })}
+            inputClassName="h-[46px] rounded-[14px] border border-tc-track bg-tc-card px-4 text-[14px] text-tc-ink outline-none focus:border-tc-primary"
+            buttonClassName="inline-flex h-[54px] items-center justify-center gap-2 rounded-[16px] bg-tc-sub text-[14px] font-semibold text-tc-ink hover:bg-tc-track"
+          />
+        </div>
+      )}
+      <div className={`${deviceShare ? "pt-2" : "mt-auto pt-6"} grid ${whatsapp ? "grid-cols-2" : "grid-cols-1"} gap-2`}>
         <button
           type="button"
           // One receipt per company — each prints its own name, BRN and VAT status.

@@ -282,6 +282,7 @@ export function NewSale({ data, canPrice, shopLabel }: { data: TyreSaleRef; canP
       methodLabel: METHOD_LABEL[method],
       companyName: mainCompany.name,
       customerName: basket.customer.trim() || "Walk-in customer",
+      customerPhone: data.customers.find((c) => c.id === basket.customerId)?.phone ?? null,
     });
   }
 

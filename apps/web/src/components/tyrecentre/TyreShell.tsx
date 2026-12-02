@@ -5,7 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
 import { Toaster } from "@/components/ui/sonner";
 import type { SessionContext } from "@/lib/auth/session";
-import { hasWhatsApp } from "@/lib/auth/roles";
+import { hasWhatsApp, hasDeviceWhatsAppShare } from "@/lib/auth/roles";
 import { ShopFeaturesProvider } from "@/components/shell/ShopFeatures";
 import type { BrandInfo } from "@/lib/brand";
 import { isNewSalePath, NEW_SALE_HREF, tyreCentreNav } from "@/lib/tyrecentre/nav";
@@ -62,7 +62,7 @@ export function TyreShell({ ctx, brand, children }: { ctx: SessionContext; brand
   return (
     // Same as AppShell: what this shop offers (no WhatsApp for the tyre centre) for every
     // client component below — the server actions check hasWhatsApp again.
-    <ShopFeaturesProvider whatsapp={hasWhatsApp(ctx.tenantId)}>
+    <ShopFeaturesProvider whatsapp={hasWhatsApp(ctx.tenantId)} deviceShare={hasDeviceWhatsAppShare(ctx.tenantId)}>
     <SidebarProvider
       open={open}
       onOpenChange={setOpen}

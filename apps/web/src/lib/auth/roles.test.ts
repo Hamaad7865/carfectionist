@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { effectiveModules, hasModule, navForUser, defaultModulesForRole, TOGGLEABLE_MODULES, groupNav, NAV, NAV_GROUPS, hiddenModulesFor, hasWhatsApp, isTyreShop } from "./roles";
+import { effectiveModules, hasModule, navForUser, defaultModulesForRole, TOGGLEABLE_MODULES, groupNav, NAV, NAV_GROUPS, hiddenModulesFor, hasWhatsApp, hasDeviceWhatsAppShare, isTyreShop } from "./roles";
 
 describe("per-user module access", () => {
   it("owner is always full-access, regardless of override", () => {
@@ -109,5 +109,24 @@ describe("hasWhatsApp", () => {
   });
   it("no session, no WhatsApp", () => {
     expect(hasWhatsApp(null)).toBe(false);
+  });
+});
+
+describe("hasDeviceWhatsAppShare", () => {
+  it("the tyre centre and its sandbox get the share-from-the-device button", () => {
+    expect(hasDeviceWhatsAppShare("1f060b86-ad63-4dc7-93fb-a1fdfae18b27")).toBe(true);
+    expect(hasDeviceWhatsAppShare("44444444-4444-4444-8444-000000000004")).toBe(true);
+  });
+  it("Carfectionist and its sandbox do not — they have the server send", () => {
+    expect(hasDeviceWhatsAppShare("11111111-1111-4111-8111-000000000001")).toBe(false);
+    expect(hasDeviceWhatsAppShare("22222222-2222-4222-8222-000000000002")).toBe(false);
+  });
+  it("no tenant reads as false", () => {
+    expect(hasDeviceWhatsAppShare(null)).toBe(false);
+    expect(hasDeviceWhatsAppShare(undefined)).toBe(false);
+  });
+  it("never reopens the server WhatsApp gate for the tyre centre", () => {
+    expect(hasWhatsApp("1f060b86-ad63-4dc7-93fb-a1fdfae18b27")).toBe(false);
+    expect(hasWhatsApp("44444444-4444-4444-8444-000000000004")).toBe(false);
   });
 });

@@ -9,7 +9,7 @@ import { Sidebar } from "./Sidebar";
 import { Topbar } from "./Topbar";
 import { TyreShell } from "@/components/tyrecentre/TyreShell";
 import { BottomNav } from "./BottomNav";
-import { hasWhatsApp, hiddenModulesFor } from "@/lib/auth/roles";
+import { hasWhatsApp, hasDeviceWhatsAppShare, hiddenModulesFor } from "@/lib/auth/roles";
 import { ShopFeaturesProvider } from "./ShopFeatures";
 import { useBackToClose } from "./useBackToClose";
 
@@ -51,7 +51,7 @@ export function AppShell({
   if (brand.key === "tyrecentre") {
     return (
       <TyreShell ctx={ctx} brand={brand}>
-        <ShopFeaturesProvider whatsapp={hasWhatsApp(ctx.tenantId)}>{children}</ShopFeaturesProvider>
+        <ShopFeaturesProvider whatsapp={hasWhatsApp(ctx.tenantId)} deviceShare={hasDeviceWhatsAppShare(ctx.tenantId)}>{children}</ShopFeaturesProvider>
       </TyreShell>
     );
   }
@@ -96,7 +96,7 @@ export function AppShell({
           className="flex-1 overflow-x-hidden overflow-y-auto overscroll-contain"
           style={{ background: "radial-gradient(900px 500px at 100% 0%, rgba(43,140,255,.045), transparent 60%)" }}
         >
-          <ShopFeaturesProvider whatsapp={hasWhatsApp(ctx.tenantId)}>{children}</ShopFeaturesProvider>
+          <ShopFeaturesProvider whatsapp={hasWhatsApp(ctx.tenantId)} deviceShare={hasDeviceWhatsAppShare(ctx.tenantId)}>{children}</ShopFeaturesProvider>
         </main>
         <BottomNav
           role={ctx.role}

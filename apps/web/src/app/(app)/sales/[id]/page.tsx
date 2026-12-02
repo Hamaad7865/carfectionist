@@ -9,6 +9,8 @@ import { StatusPill } from "@/components/ui/StatusPill";
 import { StatementSendButton } from "@/features/reports/StatementSendButton";
 import { getSessionContext, requireRole } from "@/lib/auth/session";
 import { createClient } from "@/lib/supabase/server";
+import { hasDeviceWhatsAppShare } from "@/lib/auth/roles";
+import { getReceipt } from "@/lib/supabase/queries/receipt";
 import * as rpc from "@/lib/supabase/rpc";
 import { btn } from "@/components/ui/button";
 import { RichContent } from "@/lib/rich/render";
@@ -115,6 +117,9 @@ export default async function DocumentDetailPage({
   ]);
   if (!doc) notFound();
   if (doc.status === "draft") redirect(`/sales/${id}/edit`);
+  // The tyre centre's "Send on WhatsApp" names the company that issued THIS bill (a two-company
+  // sale has two), the same name its receipt prints. Nobody else reads it, so nobody else pays for it.
+  const shopName = session && hasDeviceWhatsAppShare(session.tenantId) && doc.number ? (await getReceipt(id))?.studioName : undefined;
   // Statements are receivables — same floor as Reports (owner/manager/accountant).
   const canStatement = !!session && ["owner", "manager", "accountant"].includes(session.role);
   // reverse_payment is owner/manager only — same floor the RPC itself enforces.
@@ -202,7 +207,7 @@ export default async function DocumentDetailPage({
             {/* A draft QUOTE shares too — sending issues it, because the customer has
                 to read the price before they can agree to it. */}
             {(doc.number || (doc.docType === "quote" && doc.status === "draft")) && doc.status !== "void" ? (
-              <DocumentShareBar documentId={doc.id} number={doc.number} defaultEmail={doc.customerEmail} defaultPhone={doc.customerPhone} />
+              <DocumentShareBar documentId={doc.id} number={doc.number} defaultEmail={doc.customerEmail} defaultPhone={doc.customerPhone} shopName={shopName} totalCents={doc.totalCents} />
             ) : (
               <a href={`/print/doc/${doc.id}`} target="_blank" rel="noreferrer" className={btn()}>
                 <Printer size={15} /> Print / PDF
