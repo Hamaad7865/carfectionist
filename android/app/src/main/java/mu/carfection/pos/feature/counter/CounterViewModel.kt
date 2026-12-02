@@ -209,6 +209,7 @@ data class CounterUiState(
     val historyQuery: String = "",
     val historyBusy: Boolean = false,
     val viewDoc: ReceiptDoc? = null, // a past sale's receipt, rebuilt for preview/reprint
+    val viewDocId: String? = null, // the past sale's invoice, for "Print on laptop"
     // Split bill: an allocation table — how much the customer pays on each method. Off by
     // default; the amounts are typed per row (splitFocus is the row the numpad types into).
     val splitMode: Boolean = false,
@@ -1150,7 +1151,7 @@ class CounterViewModel @Inject constructor(
                 slip?.let { launch { runCatching { printer.printDoc(it) } } }
                 local.value = local.value.copy(
                     busy = false, paymentAction = null, methodChangeFor = null,
-                    viewDoc = slip, notice = "Method changed — ${p.documents?.number ?: "receipt"} reprinted",
+                    viewDoc = slip, viewDocId = null, notice = "Method changed — ${p.documents?.number ?: "receipt"} reprinted",
                 )
                 loadLists()
             }.onFailure { e ->
@@ -1170,8 +1171,8 @@ class CounterViewModel @Inject constructor(
         }
     }
 
-    fun closeHistory() { local.value = local.value.copy(historyOpen = false, viewDoc = null, historyQuery = "") }
-    fun closeViewDoc() { local.value = local.value.copy(viewDoc = null, viewShare = null) }
+    fun closeHistory() { local.value = local.value.copy(historyOpen = false, viewDoc = null, viewDocId = null, historyQuery = "") }
+    fun closeViewDoc() { local.value = local.value.copy(viewDoc = null, viewDocId = null, viewShare = null) }
 
     /** Rebuild a past sale's slip from the server's stored lines + payments and show it. */
     fun viewHistoryReceipt(h: SaleHistoryDto) {
@@ -1200,6 +1201,7 @@ class CounterViewModel @Inject constructor(
             )
             local.value = local.value.copy(
                 viewDoc = doc,
+                viewDocId = h.id,
                 viewShare = if (h.number == null || h.docType != "invoice") null
                 else DeviceShareTarget(listOf(h.id), listOf(h.number), mu.carfection.pos.core.money.rupeesToCents(h.totalIncl), shopName(h.legalEntityId), h.customers?.phone.orEmpty(), h.customers?.email.orEmpty()),
             )

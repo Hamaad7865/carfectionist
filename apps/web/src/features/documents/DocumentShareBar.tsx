@@ -2,13 +2,14 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Printer, Download, Share2, ChevronDown, Mail, MessageCircle, Link2, Check } from "lucide-react";
+import { Printer, Download, Share2, ChevronDown, Mail, MessageCircle, Link2, Check, Laptop } from "lucide-react";
 import { btn } from "@/components/ui/button";
 import { useDeviceWhatsAppShare, useWhatsApp } from "@/components/shell/ShopFeatures";
 import { DeviceWhatsAppShare } from "@/components/DeviceWhatsAppShare";
 import { shareCaption } from "@/lib/whatsapp-share";
 import { publicDocLinkAction } from "./actions";
 import { SendDocumentDialog } from "./SendDocumentDialog";
+import { queuePrintAction } from "@/features/settings/print-actions";
 
 // The "Customise & Share" action set on a document: Print · Download ·
 // Email/WhatsApp▾ — the split button opens a menu of Send Email / Send WhatsApp
@@ -50,6 +51,8 @@ export function DocumentShareBar({
   const [dialog, setDialog] = useState<null | "email" | "whatsapp">(null);
   const [copied, setCopied] = useState(false);
   const [linkErr, setLinkErr] = useState<string | null>(null);
+  const [printing, setPrinting] = useState(false);
+  const [printMsg, setPrintMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -88,12 +91,36 @@ export function DocumentShareBar({
     }
   }
 
+  /** "Print on laptop": queue it for the shop's print station (Settings → Printing). */
+  async function printOnLaptop() {
+    setPrinting(true);
+    setPrintMsg(null);
+    try {
+      const r = await queuePrintAction({ docId: documentId, requestKey: crypto.randomUUID(), group: true });
+      if (!r.ok) setPrintMsg({ ok: false, text: r.error });
+      else {
+        const what = r.jobs.length > 1 ? `${r.jobs.length} bills` : "it";
+        setPrintMsg({
+          ok: true,
+          text: r.stationOnline ? `Sent ${what} to the laptop printer` : `Queued — the laptop is offline, ${what} will print when it is back`,
+        });
+      }
+    } finally {
+      setPrinting(false);
+    }
+  }
+
   return (
     <>
       <div className="flex flex-wrap items-center gap-1.5">
         <a href={`/print/doc/${documentId}`} target="_blank" rel="noreferrer" className={btn()}>
           <Printer size={15} /> Print
         </a>
+        {number && (
+          <button type="button" onClick={printOnLaptop} disabled={printing} className={btn()}>
+            <Laptop size={15} /> {printing ? "Sending…" : "Print on laptop"}
+          </button>
+        )}
         <a href={`/api/documents/${documentId}/pdf`} download={`${number ?? "document"}.pdf`} className={btn()}>
           <Download size={15} /> Download
         </a>
@@ -134,6 +161,13 @@ export function DocumentShareBar({
       {copied && (
         <span className="inline-flex items-center gap-1.5 rounded-[9px] bg-[rgba(13,167,124,0.1)] px-2.5 py-1.5 text-[12px] font-semibold text-mint">
           <Check size={13} /> Link copied
+        </span>
+      )}
+      {printMsg && (
+        <span
+          className={`max-w-[320px] rounded-[9px] px-2.5 py-1.5 text-[12px] font-semibold ${printMsg.ok ? "bg-[rgba(13,167,124,0.1)] text-mint" : "bg-sub text-muted"}`}
+        >
+          {printMsg.text}
         </span>
       )}
       {linkErr && (

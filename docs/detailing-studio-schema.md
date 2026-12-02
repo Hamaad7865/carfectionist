@@ -428,6 +428,24 @@ device); index `(tenant_id, opened_at)`. `expected_cash = opening_float + Σ cas
 payment amounts in session`; `variance = closing_count − expected_cash` (computed by
 `close_cash_session`).
 
+### print_stations **(20261202000010)** — "Print on laptop"
+One row per paired laptop running the print station program (`tools/print-station/`).
+`name text`, `key_hash text unique` (SHA-256 hex of the station key — the key itself is
+shown once on Settings → Printing and never stored), `printer_name text`,
+`last_seen_at timestamptz` (online = seen within 90 s), `created_by references app_users(id)`,
+`revoked_at timestamptz`. Staff: column-limited SELECT (never `key_hash`); no write grant —
+the owner-only server action and the `/api/print-station/*` routes write with the service role,
+every query pinned to the station's tenant.
+
+### print_jobs **(20261202000010)**
+`document_id references documents(id)`, `copies smallint 1..5`,
+`status text check (status in ('queued','claimed','printed','failed'))`,
+`request_key text` (`unique (tenant_id, request_key)` — a double tap is one job),
+`requested_by references app_users(id)`, `device_code`, `station_id references print_stations(id)`,
+`attempts smallint`, `error text`, `claimed_at`, `finished_at`. Staff may INSERT their own
+`queued` rows (policy pins tenant + `requested_by` + status) and SELECT their shop's; only the
+station routes move a job on. A claim not reported within 3 min is re-queued once, then failed.
+
 ---
 
 ## 2. Triggers / invariants

@@ -309,6 +309,14 @@ private fun ViewInvoiceDialog(s: JobsState, vm: JobsViewModel) {
                 Box(Modifier.fillMaxWidth().height(48.dp).background(Accent, RoundedCornerShape(12.dp)).clickable(onClick = vm::printInvoice), contentAlignment = Alignment.Center) {
                     Text(if (s.viewInvoiceBills.size > 1) "Print all ${s.viewInvoiceBills.size}" else "Print", fontFamily = Barlow, fontWeight = FontWeight.Bold, fontSize = 14.5.sp, color = AccentInk)
                 }
+                // The A4 copy on the laptop's printer (Settings → Printing on the web) —
+                // every company's bill of a split visit, like Print above.
+                mu.carfection.pos.ui.PrintOnLaptopButton(
+                    documentId = s.viewInvoiceId,
+                    group = s.viewInvoiceBills.size > 1,
+                    modifier = Modifier.fillMaxWidth(),
+                    fillWidth = true,
+                )
 
                 SectionLabel("EMAIL")
                 Row(horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.CenterVertically) {

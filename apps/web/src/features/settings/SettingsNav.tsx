@@ -14,6 +14,7 @@ const ITEMS = [
   { key: "templates", label: "Document template", href: "/settings/templates" },
   { key: "team", label: "Team & roles", href: "/settings/team" },
   { key: "locations", label: "Stock locations", href: "/settings/locations" },
+  { key: "printing", label: "Printing", href: "/settings/printing" },
   { key: "whatsapp", label: "WhatsApp", href: "/settings/whatsapp" },
 ];
 

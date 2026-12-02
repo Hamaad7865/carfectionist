@@ -534,7 +534,7 @@ fun CounterScreen(
         var sharing by remember(doc) { mutableStateOf(false) }
         var emailing by remember(doc) { mutableStateOf(false) }
         val shareTarget = s.viewShare.takeIf { s.deviceShare }
-        ViewReceiptDialog(doc, onPrint = viewModel::printViewDoc, onClose = viewModel::closeViewDoc, onShare = shareTarget?.let { { sharing = true } }, onEmail = shareTarget?.let { { emailing = true } })
+        ViewReceiptDialog(doc, documentId = s.viewDocId, onPrint = viewModel::printViewDoc, onClose = viewModel::closeViewDoc, onShare = shareTarget?.let { { sharing = true } }, onEmail = shareTarget?.let { { emailing = true } })
         if (sharing && shareTarget != null) DeviceShareDialog(s, viewModel, shareTarget, onClose = { sharing = false })
         if (emailing && shareTarget != null) EmailInvoiceDialog(s, viewModel, shareTarget, onClose = { emailing = false })
     }
@@ -2136,7 +2136,7 @@ private fun HistoryStatusChip(status: String) {
 }
 
 @Composable
-private fun ViewReceiptDialog(doc: mu.carfection.pos.core.hardware.ReceiptDoc, onPrint: () -> Unit, onClose: () -> Unit, onShare: (() -> Unit)? = null, onEmail: (() -> Unit)? = null) {
+private fun ViewReceiptDialog(doc: mu.carfection.pos.core.hardware.ReceiptDoc, documentId: String?, onPrint: () -> Unit, onClose: () -> Unit, onShare: (() -> Unit)? = null, onEmail: (() -> Unit)? = null) {
     Dialog(onDismissRequest = onClose) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
             ReceiptPaper(doc, Modifier.width(310.dp).heightIn(max = 520.dp).verticalScroll(rememberScrollState()))
@@ -2158,6 +2158,10 @@ private fun ViewReceiptDialog(doc: mu.carfection.pos.core.hardware.ReceiptDoc, o
                 Modifier.width(310.dp).height(48.dp).background(CardBg, RoundedCornerShape(12.dp)).border(1.dp, Hairline, RoundedCornerShape(12.dp)).clickable(onClick = onEmail),
                 contentAlignment = Alignment.Center,
             ) { Text("Email", fontFamily = Barlow, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = TextPrimary) }
+            // A past sale's A4 invoice on the laptop's printer — every company's bill of it.
+            if (documentId != null) Box(Modifier.width(310.dp).background(CardBg, RoundedCornerShape(12.dp))) {
+                mu.carfection.pos.ui.PrintOnLaptopButton(documentId = documentId, group = true, modifier = Modifier.fillMaxWidth(), fillWidth = true)
+            }
         }
     }
 }
@@ -2298,6 +2302,11 @@ private fun SaleDone(
                         Modifier.height(48.dp).background(Accent, RoundedCornerShape(12.dp)).clickable(onClick = onPrint).padding(horizontal = 20.dp),
                         contentAlignment = Alignment.Center,
                     ) { Text("Print again", color = AccentInk, fontFamily = Barlow, fontWeight = FontWeight.Bold, fontSize = 14.5.sp) }
+                    // The A4 invoice on the laptop's printer. An offline sale has no invoice yet.
+                    if (result.offlineRef == null) mu.carfection.pos.ui.PrintOnLaptopButton(
+                        documentId = result.invoiceId,
+                        group = result.bills.size > 1,
+                    )
                     // Nothing to void until the sale is in the books: an offline sale lives
                     // only on this tablet, so there is no document, payment or credit note
                     // for the button to act on.

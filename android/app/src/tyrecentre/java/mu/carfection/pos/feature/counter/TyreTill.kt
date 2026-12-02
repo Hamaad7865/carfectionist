@@ -969,6 +969,17 @@ internal fun TyrePaid(s: CounterUiState, vm: CounterViewModel) {
                     shareScope.launch { emailTarget = vm.paidShareTarget() }
                 }
             }
+            // The A4 invoices on the laptop's printer — every company's bill of the sale.
+            // An offline sale has no invoice yet.
+            if (result.offlineRef == null) {
+                Spacer(Modifier.height(8.dp))
+                mu.carfection.pos.ui.PrintOnLaptopButton(
+                    documentId = result.invoiceId,
+                    group = bills.size > 1,
+                    modifier = Modifier.fillMaxWidth(),
+                    fillWidth = true,
+                )
+            }
             Spacer(Modifier.height(10.dp))
             Row(
                 Modifier.fillMaxWidth().height(62.dp).background(Accent, RoundedCornerShape(14.dp)).clickable { vm.startNextSale() },
