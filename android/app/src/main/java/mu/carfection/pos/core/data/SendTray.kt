@@ -18,7 +18,7 @@ import javax.inject.Singleton
  * Sends that carry on after their window closes. Emailing a document makes the server build its
  * PDF first (~8–13 s, 2026-12-02), and the cashier should not stand and watch it: Send closes the
  * window at once, the send runs HERE — on the app's own scope, so leaving the screen does not
- * cancel it — and a card at the bottom of every screen says "Sending…", then "Sent ✓" or what
+ * cancel it — and a card at the top of every screen says "Sending…", then "Sent ✓" or what
  * went wrong with a Retry (ui/SendTrayCards.kt).
  *
  * The caller still gets the result ([start] returns it) to update its own screen while that
@@ -28,7 +28,8 @@ import javax.inject.Singleton
 class SendTray @Inject constructor() {
     enum class State { SENDING, SENT, FAILED }
 
-    data class Item(val id: Long, val key: String, val text: String, val state: State)
+    /** [canRetry]: a failed card that offers Retry. */
+    data class Item(val id: Long, val key: String, val text: String, val state: State, val canRetry: Boolean = false)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val ids = AtomicLong()
@@ -42,13 +43,15 @@ class SendTray @Inject constructor() {
      * Run [block] in the background under a card reading [sending]. [error] says whether the
      * result failed (null = it went), [sent] what the card says when it did. One send per [key]
      * at a time: a second tap while the first is still going gets the first's result.
-     * [retryBlock] is what Retry runs (defaults to [block]).
+     * [retryBlock] is what Retry runs (defaults to [block]); [retryable] says whether a failed
+     * result may be retried from the card at all.
      */
     fun <T> start(
         key: String,
         sending: String,
         sent: (T) -> String,
         error: (T) -> String?,
+        retryable: (T) -> Boolean = { true },
         retryBlock: (suspend () -> T)? = null,
         block: suspend () -> T,
     ): Deferred<T> {
@@ -69,8 +72,9 @@ class SendTray @Inject constructor() {
                 delay(5_000)
                 dismiss(id)
             } else {
-                set(id, err, State.FAILED)
-                retries[id] = { start(key, sending, sent, error, retryBlock, retryBlock ?: block) }
+                val again = r.isFailure || retryable(result as T)
+                if (again) retries[id] = { start(key, sending, sent, error, retryable, retryBlock, retryBlock ?: block) }
+                set(id, plain(err), State.FAILED, again)
                 if (r.isFailure) out.completeExceptionally(r.exceptionOrNull()!!) else out.complete(result as T)
             }
         }
@@ -90,6 +94,18 @@ class SendTray @Inject constructor() {
 
     private val inFlight = HashMap<String, CompletableDeferred<*>>()
 
-    private fun set(id: Long, text: String, state: State) =
-        _items.update { list -> list.map { if (it.id == id) it.copy(text = text, state = state) else it } }
+    /** The network's own wording ("Unable to resolve host …") means nothing at the counter. */
+    private fun plain(err: String): String {
+        val e = err.lowercase()
+        return when {
+            listOf("unable to resolve host", "failed to connect", "network is unreachable", "no address associated", "connection reset", "software caused connection abort")
+                .any { it in e } -> "It didn’t go — no internet connection. Check the Wi-Fi, then tap Retry."
+            // The tablet's own read timing out — not a server message such as "Could not render the PDF: … timed out".
+            (e == "timeout" || e.startsWith("read timed out") || e.startsWith("connect timed out")) -> "It didn’t go — the connection was too slow. Tap Retry."
+            else -> err
+        }
+    }
+
+    private fun set(id: Long, text: String, state: State, canRetry: Boolean = false) =
+        _items.update { list -> list.map { if (it.id == id) it.copy(text = text, state = state, canRetry = canRetry) else it } }
 }

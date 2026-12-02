@@ -151,7 +151,7 @@ fun QuoteScreen(onGoIntake: () -> Unit, onViewJob: () -> Unit, onGoCheckout: () 
         var note by remember { mutableStateOf(SEND_NOTE_PRESETS.first().second) }
         // Which button started the send under way, so only that one spins.
         var via by remember { mutableStateOf<String?>(null) }
-        // The send carries on in the background with its own card at the bottom of the screen
+        // The send carries on in the background with its own card at the top of the screen
         // (core/data/SendTray), so the window goes the moment it is handed over — as Done does.
         val closeAfterSend = { viewModel.clearToast(); if (jobId != null) viewModel.back() else viewModel.closeSend() }
         // A quote two companies sell goes out as one quote each; one already split resends them all.

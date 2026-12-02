@@ -697,7 +697,7 @@ class JobsViewModel @Inject constructor(
 
     /** The server renders the invoice PDF and delivers it as the operator (email or WhatsApp).
      *  It runs in the background (core/data/SendTray): the PDF alone takes ~8 s to build, so the
-     *  button frees at once and a card at the bottom of the screen says how it went. */
+     *  button frees at once and a card at the top of the screen says how it went. */
     fun sendInvoice(channel: String, to: String, note: String = "") {
         val id = _s.value.viewInvoiceId ?: return
         if (to.isBlank()) return
@@ -707,8 +707,11 @@ class JobsViewModel @Inject constructor(
         val numbers = _s.value.viewInvoiceBills.mapNotNull { b -> b.number }
         val via = if (channel == "email") "by email" else "on WhatsApp"
         val what = if (ids.size > 1) "${ids.size} invoices" else (numbers.firstOrNull() ?: "the invoice")
-        _s.update { it.copy(sendDone = null, sendError = null) }
-        tray.start<String?>(
+        if (_s.value.sendBusy) return
+        // The invoice view stays open over the screen (a dialog sits above the tray's card), so it
+        // keeps its own spinner and outcome line; the card covers leaving it mid-send.
+        _s.update { it.copy(sendBusy = true, sendDone = null, sendError = null) }
+        val pending = tray.start<String?>(
             key = "invoice:${ids.sorted().joinToString(",")}:$channel:${to.trim()}",
             sending = "Sending $what $via to ${to.trim()}…",
             sent = { (if (ids.size > 1) "${ids.size} invoices" else numbers.firstOrNull() ?: "Invoice") + " sent $via ✓" },
@@ -725,6 +728,16 @@ class JobsViewModel @Inject constructor(
                     }
                 }.awaitAll()
             }.firstOrNull { it != null }
+        }
+        viewModelScope.launch {
+            val err = runCatching { pending.await() }.getOrElse { it.message ?: "Network error" }
+            _s.update { cur ->
+                // A late reply must never stamp a different visit's dialog (switching between
+                // this visit's own bills keeps it).
+                if (cur.viewInvoiceId == null || cur.viewInvoiceId !in ids) cur.copy(sendBusy = false)
+                else if (err == null) cur.copy(sendBusy = false, sendDone = (if (ids.size > 1) "${ids.size} invoices sent" else "Sent") + " $via ✓")
+                else cur.copy(sendBusy = false, sendError = err)
+            }
         }
     }
 

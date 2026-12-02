@@ -1318,7 +1318,7 @@ class CounterViewModel @Inject constructor(
             return false
         }
         // In the background (core/data/SendTray): the PDF alone takes ~8 s to build, so the
-        // window closes at once and a card at the bottom of the screen says how it went.
+        // window closes at once and a card at the top of the screen says how it went.
         val what = if (target.ids.size > 1) "${target.ids.size} invoices" else (target.numbers.firstOrNull() ?: "the invoice")
         tray.start<List<String>>(
             key = "invoice:${target.ids.sorted().joinToString(",")}:email:$addr",

@@ -355,7 +355,7 @@ fun PosApp(rootViewModel: RootViewModel = hiltViewModel()) {
                 }
             }
         }
-        if (loggedIn == true) SendTrayCards(rootViewModel.sendTray, Modifier.align(Alignment.BottomCenter))
+        if (loggedIn == true) SendTrayCards(rootViewModel.sendTray, Modifier.align(Alignment.TopCenter))
         mu.carfection.pos.feature.update.UpdateOverlay(updateVm)
         if (!splashShown) SplashOverlay(onDone = rootViewModel::markSplashShown)
     }

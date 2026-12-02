@@ -24,6 +24,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -39,14 +40,15 @@ import mu.carfection.pos.ui.theme.Success
 import mu.carfection.pos.ui.theme.TextMuted
 import mu.carfection.pos.ui.theme.TextPrimary
 
-/** The background sends' cards, bottom of every screen (core/data/SendTray.kt). */
+/** The background sends' cards, over the empty middle of the top bar on every screen — clear of
+ *  the till's keys and the builder's action bar (core/data/SendTray.kt). */
 @Composable
 fun SendTrayCards(tray: SendTray, modifier: Modifier = Modifier) {
     val items by tray.items.collectAsState()
-    Column(modifier.padding(bottom = 22.dp), verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(modifier.padding(top = 30.dp), verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         items.takeLast(3).forEach { item ->
             key(item.id) {
-                SendCard(item, onRetry = { tray.retry(item.id) }, onDismiss = { tray.dismiss(item.id) })
+                SendCard(item, canRetry = item.canRetry, onRetry = { tray.retry(item.id) }, onDismiss = { tray.dismiss(item.id) })
             }
         }
     }
@@ -56,13 +58,15 @@ fun SendTrayCards(tray: SendTray, modifier: Modifier = Modifier) {
 private fun key(k: Any, content: @Composable () -> Unit) = androidx.compose.runtime.key(k) { content() }
 
 @Composable
-internal fun SendCard(item: SendTray.Item, onRetry: () -> Unit, onDismiss: () -> Unit) {
+internal fun SendCard(item: SendTray.Item, canRetry: Boolean = true, onRetry: () -> Unit, onDismiss: () -> Unit) {
     val failed = item.state == SendTray.State.FAILED
     Row(
-        Modifier.widthIn(min = 320.dp, max = 560.dp)
+        Modifier.widthIn(min = 300.dp, max = 440.dp)
             .shadow(10.dp, RoundedCornerShape(14.dp))
             .background(CardBg, RoundedCornerShape(14.dp))
             .border(1.dp, if (failed) Danger.copy(alpha = 0.45f) else Hairline, RoundedCornerShape(14.dp))
+            // The card is over the screen: a tap on it must never reach the key underneath.
+            .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } } }
             .padding(start = 14.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -79,7 +83,7 @@ internal fun SendCard(item: SendTray.Item, onRetry: () -> Unit, onDismiss: () ->
             maxLines = 2, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f, fill = false),
         )
-        if (failed) Box(
+        if (failed && canRetry) Box(
             Modifier.height(34.dp).background(Accent, RoundedCornerShape(9.dp)).clickable(onClick = onRetry).padding(horizontal = 12.dp),
             contentAlignment = Alignment.Center,
         ) { Text("Retry", color = mu.carfection.pos.ui.theme.AccentInk, fontFamily = Barlow, fontWeight = FontWeight.Bold, fontSize = 13.5.sp) }
@@ -95,8 +99,8 @@ internal fun SendCard(item: SendTray.Item, onRetry: () -> Unit, onDismiss: () ->
 @Composable
 internal fun SendTrayPreview() = mu.carfection.pos.ui.theme.CarfectionistPosTheme {
     Column(Modifier.background(mu.carfection.pos.ui.theme.Inset).padding(30.dp), verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        SendCard(SendTray.Item(1, "a", "Sending 2 quotations by email to test@example.com…", SendTray.State.SENDING), {}, {})
-        SendCard(SendTray.Item(2, "b", "2 quotes sent by email ✓", SendTray.State.SENT), {}, {})
-        SendCard(SendTray.Item(3, "c", "Email didn’t go: Could not render the PDF: timed out", SendTray.State.FAILED), {}, {})
+        SendCard(SendTray.Item(1, "a", "Sending 2 quotations by email to test@example.com…", SendTray.State.SENDING), onRetry = {}, onDismiss = {})
+        SendCard(SendTray.Item(2, "b", "2 quotes sent by email ✓", SendTray.State.SENT), onRetry = {}, onDismiss = {})
+        SendCard(SendTray.Item(3, "c", "Email didn’t go: Could not render the PDF: timed out", SendTray.State.FAILED, canRetry = true), onRetry = {}, onDismiss = {})
     }
 }
