@@ -55,6 +55,56 @@ export async function revokeStationAction(input: { id: string }): Promise<Result
   return { ok: true };
 }
 
+const PRINT_ROLES = ["owner", "manager", "cashier"];
+const jobSchema = z.object({ id: z.string().uuid() });
+
+/**
+ * Settings → Printing: send a failed job to the laptop again. The same row goes back on the
+ * queue with a fresh try count, so the tablet that is watching it sees it print.
+ * Staff have no update grant on print_jobs, so this writes with the service role after the
+ * role check, pinned to the caller's shop.
+ */
+export async function retryPrintJobAction(input: { id: string }): Promise<Result> {
+  const session = await requireSession();
+  if (!PRINT_ROLES.includes(session.role)) return { ok: false, error: "You can't print documents." };
+  const parsed = jobSchema.safeParse(input);
+  if (!parsed.success) return { ok: false, error: "Unknown print job" };
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const { data, error } = await (createAdminClient() as any)
+    .from("print_jobs")
+    .update({ status: "queued", attempts: 0, error: null, station_id: null, claimed_at: null, finished_at: null })
+    .eq("id", parsed.data.id)
+    .eq("tenant_id", session.tenantId)
+    .eq("status", "failed")
+    .select("id")
+    .maybeSingle();
+  if (error) return { ok: false, error: "Could not send it again. Try again." };
+  if (!data) return { ok: false, error: "That job is no longer failed — refresh the list." };
+  revalidatePath("/settings/printing");
+  return { ok: true };
+}
+
+/** Take back a job the laptop has not picked up yet (e.g. it was sent while the laptop was off). */
+export async function cancelPrintJobAction(input: { id: string }): Promise<Result> {
+  const session = await requireSession();
+  if (!PRINT_ROLES.includes(session.role)) return { ok: false, error: "You can't print documents." };
+  const parsed = jobSchema.safeParse(input);
+  if (!parsed.success) return { ok: false, error: "Unknown print job" };
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const { data, error } = await (createAdminClient() as any)
+    .from("print_jobs")
+    .delete()
+    .eq("id", parsed.data.id)
+    .eq("tenant_id", session.tenantId)
+    .eq("status", "queued")
+    .select("id")
+    .maybeSingle();
+  if (error) return { ok: false, error: "Could not cancel it. Try again." };
+  if (!data) return { ok: false, error: "The laptop has already picked it up." };
+  revalidatePath("/settings/printing");
+  return { ok: true };
+}
+
 const queueSchema = z.object({
   docId: z.string().uuid(),
   requestKey: z.string().min(8).max(60),
