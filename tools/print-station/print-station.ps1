@@ -108,7 +108,12 @@ function Invoke-PrintJob($resp) {
         $argList = @('-print-to', "`"$printer`"", '-print-settings', "`"fit,${copies}x`"", '-silent', '-exit-when-done', "`"$pdf`"")
         $p = Start-Process -FilePath $Sumatra -ArgumentList $argList -PassThru -WindowStyle Hidden
         if (-not $p.WaitForExit(120000)) { try { $p.Kill() } catch { }; throw 'The printer did not take the job within 2 minutes.' }
-        if ($p.ExitCode -ne 0) { throw "The printer refused the job (SumatraPDF exit code $($p.ExitCode))." }
+        if ($p.ExitCode -ne 0) {
+            Write-Log "SumatraPDF exit code $($p.ExitCode) on '$printer'"
+            $known = Get-CimInstance Win32_Printer -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq $printer }
+            if (-not $known) { throw "The laptop has no printer called '$printer' — run the setup on the laptop again." }
+            throw 'The laptop''s printer refused it — check it is switched on, has paper and is not paused.'
+        }
 
         Write-Log "Printed $number ($copies cop$(if ($copies -eq 1) {'y'} else {'ies'})) on $printer"
         Send-Result $jobId 'printed' $null
