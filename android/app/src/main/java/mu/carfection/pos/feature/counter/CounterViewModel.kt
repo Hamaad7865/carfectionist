@@ -86,6 +86,7 @@ data class DeviceShareTarget(
     val totalCents: Long,
     val shopName: String,
     val phone: String = "",
+    val email: String = "",
 )
 
 /** The PDFs are saved on the tablet and ready for the WhatsApp app — the dialog opens it. */
@@ -101,6 +102,10 @@ data class CounterUiState(
     val shareBusy: Boolean = false,
     val shareReady: DeviceShareReady? = null,
     val shareError: String? = null,
+    // "Email" on a tyre-centre invoice: the server renders the PDF and mails it (DocumentSendApi, "email").
+    val emailBusy: Boolean = false,
+    val emailDone: String? = null,
+    val emailError: String? = null,
     /** The past sale being previewed in the history viewer, as something to share. */
     val viewShare: DeviceShareTarget? = null,
     val query: String = "",
@@ -1196,7 +1201,7 @@ class CounterViewModel @Inject constructor(
             local.value = local.value.copy(
                 viewDoc = doc,
                 viewShare = if (h.number == null || h.docType != "invoice") null
-                else DeviceShareTarget(listOf(h.id), listOf(h.number), mu.carfection.pos.core.money.rupeesToCents(h.totalIncl), shopName(h.legalEntityId), h.customers?.phone.orEmpty()),
+                else DeviceShareTarget(listOf(h.id), listOf(h.number), mu.carfection.pos.core.money.rupeesToCents(h.totalIncl), shopName(h.legalEntityId), h.customers?.phone.orEmpty(), h.customers?.email.orEmpty()),
             )
         }
     }
@@ -1282,8 +1287,44 @@ class CounterViewModel @Inject constructor(
         val done = local.value.done ?: return null
         if (done.offlineRef != null) return null // an offline sale has no invoice on the server yet
         val bills = done.bills.ifEmpty { listOf(mu.carfection.pos.core.data.SaleBill(done.invoiceId, done.number, done.totalCents, null)) }
-        return DeviceShareTarget(bills.map { it.id }, bills.map { it.number }, done.totalCents, shopName(), receiptPhone())
+        return DeviceShareTarget(bills.map { it.id }, bills.map { it.number }, done.totalCents, shopName(), receiptPhone(), receiptEmail())
     }
+
+    /** The email the finished sale's invoices would go to: the picked customer's, else the collected bill's. */
+    private suspend fun receiptEmail(): String {
+        val s = local.value
+        val all = runCatching { catalog.customers.first() }.getOrDefault(emptyList())
+        val c = s.customerId?.let { id -> all.firstOrNull { it.id == id } }
+            ?: s.done?.debtor?.let { n -> all.firstOrNull { it.name.equals(n, ignoreCase = true) } }
+        return c?.email.orEmpty()
+    }
+
+    /**
+     * Email every invoice in [target] as its PDF (one mail each). The server renders and mails each
+     * AS the cashier (/api/documents/{id}/send, channel "email") — the shop's own sender, never the
+     * WhatsApp number. Blocked off the tyre centre like the rest of this section.
+     */
+    fun emailInvoices(target: DeviceShareTarget, to: String) {
+        val s = local.value
+        if (!s.deviceShare || s.emailBusy) return
+        val addr = to.trim()
+        // The same shape the server accepts for a customer email (send-document.ts).
+        if (!Regex("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$").matches(addr)) {
+            local.value = s.copy(emailError = "That email address doesn’t look right.", emailDone = null)
+            return
+        }
+        local.value = s.copy(emailBusy = true, emailError = null, emailDone = null)
+        viewModelScope.launch {
+            val device = runCatching { session.deviceId() }.getOrNull()
+            val errors = target.ids.mapNotNull { id ->
+                runCatching { sendApi.send(id, "email", addr, null, device).error }.getOrElse { it.message ?: "Network error" }
+            }
+            local.value = if (errors.isEmpty()) local.value.copy(emailBusy = false, emailDone = (if (target.ids.size > 1) "${target.ids.size} invoices" else "Invoice") + " sent to $addr ✓")
+            else local.value.copy(emailBusy = false, emailError = "Email didn’t go: ${errors.first()}")
+        }
+    }
+
+    fun closeEmail() { local.value = local.value.copy(emailBusy = false, emailDone = null, emailError = null) }
 
     /** Download the PDFs and, when they are saved, publish [CounterUiState.shareReady] for the dialog to open. */
     fun prepareDeviceShare(target: DeviceShareTarget, phone: String) {

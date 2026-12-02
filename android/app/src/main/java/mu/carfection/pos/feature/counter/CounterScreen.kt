@@ -532,9 +532,11 @@ fun CounterScreen(
     s.viewDoc?.let { doc ->
         // The tyre centre can also send this past invoice from the tablet's WhatsApp (deviceShare).
         var sharing by remember(doc) { mutableStateOf(false) }
+        var emailing by remember(doc) { mutableStateOf(false) }
         val shareTarget = s.viewShare.takeIf { s.deviceShare }
-        ViewReceiptDialog(doc, onPrint = viewModel::printViewDoc, onClose = viewModel::closeViewDoc, onShare = shareTarget?.let { { sharing = true } })
+        ViewReceiptDialog(doc, onPrint = viewModel::printViewDoc, onClose = viewModel::closeViewDoc, onShare = shareTarget?.let { { sharing = true } }, onEmail = shareTarget?.let { { emailing = true } })
         if (sharing && shareTarget != null) DeviceShareDialog(s, viewModel, shareTarget, onClose = { sharing = false })
+        if (emailing && shareTarget != null) EmailInvoiceDialog(s, viewModel, shareTarget, onClose = { emailing = false })
     }
     s.notice?.let { Notice(it, onGone = viewModel::clearNotice) }
 }
@@ -2134,7 +2136,7 @@ private fun HistoryStatusChip(status: String) {
 }
 
 @Composable
-private fun ViewReceiptDialog(doc: mu.carfection.pos.core.hardware.ReceiptDoc, onPrint: () -> Unit, onClose: () -> Unit, onShare: (() -> Unit)? = null) {
+private fun ViewReceiptDialog(doc: mu.carfection.pos.core.hardware.ReceiptDoc, onPrint: () -> Unit, onClose: () -> Unit, onShare: (() -> Unit)? = null, onEmail: (() -> Unit)? = null) {
     Dialog(onDismissRequest = onClose) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
             ReceiptPaper(doc, Modifier.width(310.dp).heightIn(max = 520.dp).verticalScroll(rememberScrollState()))
@@ -2152,6 +2154,10 @@ private fun ViewReceiptDialog(doc: mu.carfection.pos.core.hardware.ReceiptDoc, o
                 Modifier.width(310.dp).height(48.dp).background(CardBg, RoundedCornerShape(12.dp)).border(1.dp, Hairline, RoundedCornerShape(12.dp)).clickable(onClick = onShare),
                 contentAlignment = Alignment.Center,
             ) { Text("Send on WhatsApp", fontFamily = Barlow, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = TextPrimary) }
+            if (onEmail != null) Box(
+                Modifier.width(310.dp).height(48.dp).background(CardBg, RoundedCornerShape(12.dp)).border(1.dp, Hairline, RoundedCornerShape(12.dp)).clickable(onClick = onEmail),
+                contentAlignment = Alignment.Center,
+            ) { Text("Email", fontFamily = Barlow, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = TextPrimary) }
         }
     }
 }

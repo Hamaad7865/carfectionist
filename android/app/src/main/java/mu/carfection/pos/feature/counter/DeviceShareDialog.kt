@@ -128,3 +128,49 @@ private fun Key(t: String, modifier: Modifier, onClick: () -> Unit) = Box(
     modifier.height(46.dp).background(InsetAlt, RoundedCornerShape(12.dp)).clickable(onClick = onClick),
     contentAlignment = Alignment.Center,
 ) { Text(t, color = TextPrimary, fontFamily = Barlow, fontWeight = FontWeight.SemiBold, fontSize = 14.sp) }
+
+/**
+ * "Email" for a shop with [CounterUiState.deviceShare] (the tyre centre): the cashier checks the
+ * customer's address and the server renders each invoice as a PDF and mails it AS the cashier,
+ * from the shop's own sender (never the WhatsApp number). The sandbox tenant redirects every send
+ * to its nominated test address, whatever is typed here.
+ */
+@Composable
+internal fun EmailInvoiceDialog(s: CounterUiState, vm: CounterViewModel, target: DeviceShareTarget, onClose: () -> Unit) {
+    var email by remember(target) { mutableStateOf(target.email) }
+    DisposableEffect(Unit) { onDispose { vm.closeEmail() } }
+    Dialog(onDismissRequest = onClose) {
+        Column(
+            Modifier.widthIn(max = 460.dp).fillMaxWidth(0.94f).background(CardBg, RoundedCornerShape(20.dp)).padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text("EMAIL THE INVOICE", color = TextPrimary, fontFamily = Condensed, fontWeight = FontWeight.Bold, fontSize = 22.sp, letterSpacing = 1.2.sp)
+            Text(
+                if (target.ids.size > 1) "Each company’s invoice goes as its own PDF." else "The invoice goes as a PDF attachment.",
+                color = TextSecondary, fontFamily = Barlow, fontSize = 14.sp,
+            )
+            FilledInput(
+                value = email, onValueChange = { email = it; vm.closeEmail() },
+                placeholder = "customer@example.com", modifier = Modifier.fillMaxWidth(), radius = 12.dp, bg = Inset,
+            )
+            val msg = s.emailError ?: s.emailDone
+            if (msg != null) Text(msg, color = if (s.emailError != null) Danger else TextSecondary, fontFamily = Barlow, fontSize = 13.5.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                Box(Modifier.weight(1f).height(52.dp).background(InsetAlt, RoundedCornerShape(14.dp)).clickable(onClick = onClose), contentAlignment = Alignment.Center) {
+                    Text(if (s.emailDone != null) "Done" else "Cancel", color = TextSecondary, fontFamily = Barlow, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                }
+                val ok = email.isNotBlank() && !s.emailBusy
+                Box(
+                    Modifier.weight(1.4f).height(52.dp).background(if (ok) Accent else InsetAlt, RoundedCornerShape(14.dp))
+                        .clickable(enabled = ok) { vm.emailInvoices(target, email) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        if (s.emailBusy) "Sending…" else if (s.emailDone != null) "Send again" else "Send email",
+                        color = if (ok) AccentInk else TextMuted, fontFamily = Barlow, fontWeight = FontWeight.Bold, fontSize = 16.sp,
+                    )
+                }
+            }
+        }
+    }
+}

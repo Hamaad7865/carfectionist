@@ -43,6 +43,7 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ElectricBolt
+import androidx.compose.material.icons.outlined.Email
 import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Payments
@@ -956,12 +957,16 @@ internal fun TyrePaid(s: CounterUiState, vm: CounterViewModel) {
             var sendOpen by remember { mutableStateOf(false) }
             // "Send on WhatsApp" from this tablet's own WhatsApp app (never the server send above).
             var shareTarget by remember { mutableStateOf<DeviceShareTarget?>(null) }
+            var emailTarget by remember { mutableStateOf<DeviceShareTarget?>(null) }
             val shareScope = androidx.compose.runtime.rememberCoroutineScope()
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FooterKey("Print again", Icons.Outlined.Print, TextPrimary, Modifier.weight(1f), enabled = slips.isNotEmpty()) { vm.reprint() }
                 if (s.whatsapp) FooterKey("WhatsApp", Icons.Outlined.Chat, TextPrimary, Modifier.weight(1f), enabled = result.offlineRef == null && !s.busy) { sendOpen = true }
                 if (s.deviceShare) FooterKey("Send on WhatsApp", Icons.Outlined.Chat, TextPrimary, Modifier.weight(1.4f), enabled = result.offlineRef == null && !s.busy) {
                     shareScope.launch { shareTarget = vm.paidShareTarget() }
+                }
+                if (s.deviceShare) FooterKey("Email", Icons.Outlined.Email, TextPrimary, Modifier.weight(1f), enabled = result.offlineRef == null && !s.busy) {
+                    shareScope.launch { emailTarget = vm.paidShareTarget() }
                 }
             }
             Spacer(Modifier.height(10.dp))
@@ -979,6 +984,7 @@ internal fun TyrePaid(s: CounterUiState, vm: CounterViewModel) {
             )
             if (sendOpen && s.whatsapp) SendReceiptsDialog(vm, onClose = { sendOpen = false })
             shareTarget?.takeIf { s.deviceShare }?.let { DeviceShareDialog(s, vm, it, onClose = { shareTarget = null }) }
+            emailTarget?.takeIf { s.deviceShare }?.let { EmailInvoiceDialog(s, vm, it, onClose = { emailTarget = null }) }
         }
         // The slips exactly as they printed — ReceiptPaper is the code that renders the printed slip.
         Column(Modifier.weight(1f).fillMaxHeight()) {

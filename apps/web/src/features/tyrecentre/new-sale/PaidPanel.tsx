@@ -1,13 +1,15 @@
 "use client";
 
 import Link from "next/link";
-import { Check, MessageCircle, Plus, Printer } from "lucide-react";
+import { useState } from "react";
+import { Check, Mail, MessageCircle, Plus, Printer } from "lucide-react";
 import { knobPill } from "@/components/tyrecentre/tc";
 import { formatAmount, formatMUR } from "@/lib/money";
 import { entityColours } from "@/lib/tyrecentre/entity-colours";
 import { useDeviceWhatsAppShare, useWhatsApp } from "@/components/shell/ShopFeatures";
 import { DeviceWhatsAppShare } from "@/components/DeviceWhatsAppShare";
 import { shareCaption } from "@/lib/whatsapp-share";
+import { SendDocumentDialog } from "@/features/documents/SendDocumentDialog";
 
 /** One company's invoice of the sale, as issued. */
 export interface PaidBill {
@@ -44,6 +46,9 @@ export function PaidPanel({ sale, onNewSale }: { sale: PaidSale; onNewSale: () =
   const whatsapp = useWhatsApp();
   // The tyre centre's own way: WhatsApp opens on the customer's chat (wa.me), the cashier taps Send.
   const deviceShare = useDeviceWhatsAppShare();
+  // Email: the existing send sheet (the server mails the PDF from the shop's own sender). A sale
+  // with one bill per company walks through each bill in turn.
+  const [emailAt, setEmailAt] = useState<number | null>(null);
   const shareWhatsApp = () => {
     const text = [
       ...bills.map((b) => `${b.companyName} — Receipt ${b.number ?? ""}${many ? ` · ${formatMUR(b.totalCents)}` : ""}`.trim()),
@@ -90,6 +95,13 @@ export function PaidPanel({ sale, onNewSale }: { sale: PaidSale; onNewSale: () =
 
       {deviceShare && (
         <div className="mt-auto pt-6">
+          <button
+            type="button"
+            onClick={() => setEmailAt(0)}
+            className="mb-2 inline-flex h-[54px] w-full items-center justify-center gap-2 rounded-[16px] bg-tc-sub text-[14px] font-semibold text-tc-ink hover:bg-tc-track"
+          >
+            <Mail className="size-[18px]" /> {many ? `Email ${bills.length} invoices` : "Email invoice"}
+          </button>
           <DeviceWhatsAppShare
             initialPhone={sale.customerPhone}
             caption={shareCaption({ shopName: sale.companyName, invoices: bills, totalCents: sale.totalCents })}
@@ -120,6 +132,16 @@ export function PaidPanel({ sale, onNewSale }: { sale: PaidSale; onNewSale: () =
           </button>
         )}
       </div>
+      {emailAt != null && bills[emailAt] && (
+        <SendDocumentDialog
+          key={bills[emailAt].id}
+          documentId={bills[emailAt].id}
+          channel="email"
+          onClose={() => setEmailAt(null)}
+          // Sent: on to the next company's invoice, or done.
+          onSent={() => setEmailAt((i) => (i != null && i + 1 < bills.length ? i + 1 : null))}
+        />
+      )}
       <button type="button" onClick={onNewSale} className={`${knobPill(52)} mt-2`} autoFocus>
         New sale
         <span className="grid size-7 place-items-center rounded-full bg-tc-highlight text-tc-primary">

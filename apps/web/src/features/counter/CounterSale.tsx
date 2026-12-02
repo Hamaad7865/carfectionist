@@ -4,7 +4,7 @@ import { attrLabel, pickerMatches } from "@/lib/products/attrs-row";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Search, Minus, Plus, X, Printer, MessageCircle, Download, ArrowRight, ShoppingCart, AlertTriangle, PanelLeftClose, PanelLeftOpen, KeyRound } from "lucide-react";
+import { Search, Minus, Plus, X, Printer, MessageCircle, Mail, Download, ArrowRight, ShoppingCart, AlertTriangle, PanelLeftClose, PanelLeftOpen, KeyRound } from "lucide-react";
 import type { CounterProduct } from "@/lib/supabase/queries/counter";
 import type { PosRules } from "@/lib/supabase/queries/builder";
 import { shelfCents, formatMUR, computeTotals, computeLineTotals, parseMoneyInput } from "@/lib/money";
@@ -17,6 +17,7 @@ import { btn, btnBase } from "@/components/ui/button";
 import { useDeviceWhatsAppShare, useWhatsApp } from "@/components/shell/ShopFeatures";
 import { DeviceWhatsAppShare } from "@/components/DeviceWhatsAppShare";
 import { shareCaption } from "@/lib/whatsapp-share";
+import { SendDocumentDialog } from "@/features/documents/SendDocumentDialog";
 import { OwnerOverrideDialog } from "@/features/documents/OwnerOverrideDialog";
 import {
   EMPTY_BASKET,
@@ -68,6 +69,7 @@ export function CounterSale({
   pricesInclVat?: boolean;
 }) {
   const whatsapp = useWhatsApp();
+  const [emailOpen, setEmailOpen] = useState(false);
   const deviceShare = useDeviceWhatsAppShare(); // tyre centre: wa.me on the customer's number, no server send
   const router = useRouter();
   const [q, setQ] = useState("");
@@ -287,10 +289,16 @@ export function CounterSale({
                 <MessageCircle size={16} /> SMS / WhatsApp
               </button>
             )}
+            {deviceShare && (
+              <button onClick={() => setEmailOpen(true)} className={btn("subtle", "lg", "gap-2")}>
+                <Mail size={16} /> Email invoice
+              </button>
+            )}
             <a href={`/api/documents/${done.invoiceId}/pdf`} target="_blank" rel="noreferrer" className={btn("subtle", "lg", "gap-2")}>
               <Download size={16} /> PDF
             </a>
           </div>
+          {emailOpen && <SendDocumentDialog documentId={done.invoiceId} channel="email" onClose={() => setEmailOpen(false)} />}
           {deviceShare && (
             <div className="mt-3 max-w-[360px]">
               <DeviceWhatsAppShare
