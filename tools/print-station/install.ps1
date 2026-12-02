@@ -38,7 +38,7 @@ $old = $null
 if (Test-Path $Config) { $old = Get-Content $Config -Raw | ConvertFrom-Json }
 
 # 3. Web address.
-$def = if ($old.url) { $old.url } else { $DefaultUrl }
+$def = if ($old.url -and $old.url -ne 'https://tyrecentre.hazsoftware.com') { $old.url } else { $DefaultUrl }
 $url = Read-Host "  Web address of the back office [$def] (Carfectionist or tyre centre — either works, Enter is fine)"
 if (-not $url) { $url = $def }
 $url = $url.Trim().TrimEnd('/')
@@ -61,7 +61,15 @@ while ($true) {
         $r = Invoke-RestMethod -Uri "$url/api/print-station/ping" -Headers @{ Authorization = "Bearer $plain" } -UseBasicParsing -TimeoutSec 30
         Say "  Connected: this laptop is '$($r.station)' for $($r.shop)." 'Green'
         # The key says which shop this is; use that shop's own address (the tyre centre has its own).
-        if ($r.webUrl -and $r.webUrl -match '^https://') { $url = ([string]$r.webUrl).TrimEnd('/') }
+        # Only ever move to an address that answers from THIS laptop: the one typed has just
+        # worked, so a suggestion that cannot be reached is ignored rather than saved.
+        $suggested = if ($r.webUrl -match '^https://') { ([string]$r.webUrl).TrimEnd('/') } else { $null }
+        if ($suggested -and $suggested -ne $url) {
+            try {
+                $null = Invoke-RestMethod -Uri "$suggested/api/print-station/ping" -Headers @{ Authorization = "Bearer $plain" } -UseBasicParsing -TimeoutSec 15
+                $url = $suggested
+            } catch { }
+        }
         $secure = ConvertTo-SecureString $plain -AsPlainText -Force
         break
     } catch {

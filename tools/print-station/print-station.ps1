@@ -41,6 +41,9 @@ if (-not (Test-Path $Sumatra)) { Write-Log "SumatraPDF.exe is missing from $Here
 
 $cfg = Get-Content $Config -Raw | ConvertFrom-Json
 $BaseUrl = ($cfg.url).TrimEnd('/')
+# Installs from 2026-12-02 saved this address for the tyre centre, but it was never set up
+# (no DNS record) — every request failed. The same server answers on app.hazsoftware.com.
+if ($BaseUrl -eq 'https://tyrecentre.hazsoftware.com') { $BaseUrl = 'https://app.hazsoftware.com' }
 $Key = [Runtime.InteropServices.Marshal]::PtrToStringBSTR(
     [Runtime.InteropServices.Marshal]::SecureStringToBSTR(($cfg.key | ConvertTo-SecureString)))
 
@@ -104,6 +107,24 @@ function Invoke-PrintJob($resp) {
 
         $printer = Get-PrinterName
         if (-not $printer) { throw 'No printer is set and Windows has no default printer.' }
+
+        # "Microsoft Print to PDF" always asks where to save — a window nobody can answer in the
+        # background, so it would hang for 2 minutes and fail. Save the PDF to a folder instead
+        # (handy for trying the setup without a real printer).
+        if ($printer -eq 'Microsoft Print to PDF') {
+            $dir = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'HAZ Print Station'
+            New-Item -ItemType Directory -Force -Path $dir | Out-Null
+            $safe = ($number -replace '[^\w\-]', '_')
+            $out = Join-Path $dir ('{0} {1:yyyy-MM-dd HHmmss}.pdf' -f $safe, (Get-Date))
+            Copy-Item -Force $pdf $out
+            Write-Log "Saved $number as a PDF: $out"
+            Send-Result $jobId 'printed' $null
+            return
+        }
+        # The other "printers" that only ever ask for a file name.
+        if ($printer -match '^(Microsoft XPS Document Writer|OneNote|Fax)') {
+            throw "'$printer' asks for a file name, so it cannot print in the background — choose the real printer: run the setup on the laptop again."
+        }
 
         $argList = @('-print-to', "`"$printer`"", '-print-settings', "`"fit,${copies}x`"", '-silent', '-exit-when-done', "`"$pdf`"")
         $p = Start-Process -FilePath $Sumatra -ArgumentList $argList -PassThru -WindowStyle Hidden
