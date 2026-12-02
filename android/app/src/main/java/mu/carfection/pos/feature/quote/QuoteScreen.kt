@@ -149,6 +149,8 @@ fun QuoteScreen(onGoIntake: () -> Unit, onViewJob: () -> Unit, onGoCheckout: () 
         var email by remember(s.customerEmail) { mutableStateOf(s.customerEmail ?: "") }
         var phone by remember(s.customerPhone) { mutableStateOf(s.customerPhone ?: "") }
         var note by remember { mutableStateOf(SEND_NOTE_PRESETS.first().second) }
+        // Which button started the send under way, so only that one spins.
+        var via by remember { mutableStateOf<String?>(null) }
         // A quote two companies sell goes out as one quote each; one already split resends them all.
         val sendCount = viewModel.companyParts(s).size.takeIf { it > 1 && (s.status == "draft" || s.amending) }
             ?: s.checkoutGroupId?.let { g -> s.quotes.count { it.checkoutGroupId == g } }?.takeIf { it > 1 }
@@ -193,20 +195,33 @@ fun QuoteScreen(onGoIntake: () -> Unit, onViewJob: () -> Unit, onGoCheckout: () 
                 MiniLabel("EMAIL")
                 Row(horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.CenterVertically) {
                     FilledInput(value = email, onValueChange = { email = it }, placeholder = "customer@email.com", modifier = Modifier.weight(1f), bg = Inset)
-                    FillBtn(if (s.sendBusy) "…" else sendLabel, Modifier.width(96.dp), 48) { if (!s.sendBusy && email.isNotBlank()) viewModel.sendToCustomer("email", email, note) }
+                    // The spinner sits on the button that was tapped, and only there.
+                    Box(
+                        Modifier.width(96.dp).height(48.dp).background(Accent, RoundedCornerShape(13.dp))
+                            .clickable(enabled = !s.sendBusy && email.isNotBlank()) { via = "email"; viewModel.sendToCustomer("email", email, note) },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (s.sendBusy && via == "email") mu.carfection.pos.ui.Spinner(AccentInk)
+                        else Text(sendLabel, fontFamily = Barlow, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = AccentInk)
+                    }
                 }
                 if (s.whatsapp) {
                     MiniLabel("WHATSAPP")
                     Row(horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.CenterVertically) {
                         FilledInput(value = phone, onValueChange = { phone = it }, placeholder = "+230 5XXX XXXX", modifier = Modifier.weight(1f), bg = Inset)
-                        Box(Modifier.width(96.dp).height(48.dp).background(Color(0xFF25D366), RoundedCornerShape(13.dp)).clickable(enabled = !s.sendBusy && phone.isNotBlank()) { viewModel.sendToCustomer("whatsapp", phone, note) }, contentAlignment = Alignment.Center) {
-                            Text(if (s.sendBusy) "…" else sendLabel, fontFamily = Barlow, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = Color(0xFF06231A))
+                        Box(Modifier.width(96.dp).height(48.dp).background(Color(0xFF25D366), RoundedCornerShape(13.dp)).clickable(enabled = !s.sendBusy && phone.isNotBlank()) { via = "whatsapp"; viewModel.sendToCustomer("whatsapp", phone, note) }, contentAlignment = Alignment.Center) {
+                            if (s.sendBusy && via == "whatsapp") mu.carfection.pos.ui.Spinner(Color(0xFF06231A))
+                            else Text(sendLabel, fontFamily = Barlow, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = Color(0xFF06231A))
                         }
                     }
                 }
 
-                s.sendDone?.let { Text(it, fontFamily = Barlow, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color(0xFF12A150)) }
-                s.sendError?.let { Text(it, fontFamily = Barlow, fontWeight = FontWeight.Medium, fontSize = 12.5.sp, color = Color(0xFFD63B50)) }
+                if (s.sendBusy) mu.carfection.pos.ui.SendingLine(
+                    (if (sendCount > 1) "Sending $sendCount quotations" else "Sending the quotation") +
+                        (if (via == "whatsapp") " on WhatsApp" else " by email") + " — the PDF takes a few seconds…",
+                )
+                s.sendDone?.let { mu.carfection.pos.ui.SentLine(it, ok = true) }
+                s.sendError?.let { mu.carfection.pos.ui.SentLine(it, ok = false) }
 
                 // Match the dismiss handler: leaving the builder is right after ACCEPTING
                 // (the job is on the board), wrong after a plain send — the operator is

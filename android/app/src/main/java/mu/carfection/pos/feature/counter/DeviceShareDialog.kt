@@ -113,8 +113,9 @@ internal fun DeviceShareDialog(s: CounterUiState, vm: CounterViewModel, target: 
                         .clickable(enabled = ok) { outcome = null; vm.prepareDeviceShare(target, phone) },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(
-                        if (s.shareBusy) "Getting the PDF…" else if (outcome != null) "Open again" else "Open WhatsApp",
+                    if (s.shareBusy) mu.carfection.pos.ui.BusyLabel("Getting the PDF…", TextMuted, 16.sp)
+                    else Text(
+                        if (outcome != null) "Open again" else "Open WhatsApp",
                         color = if (ok) AccentInk else TextMuted, fontFamily = Barlow, fontWeight = FontWeight.Bold, fontSize = 16.sp,
                     )
                 }
@@ -153,8 +154,11 @@ internal fun EmailInvoiceDialog(s: CounterUiState, vm: CounterViewModel, target:
                 value = email, onValueChange = { email = it; vm.closeEmail() },
                 placeholder = "customer@example.com", modifier = Modifier.fillMaxWidth(), radius = 12.dp, bg = Inset,
             )
-            val msg = s.emailError ?: s.emailDone
-            if (msg != null) Text(msg, color = if (s.emailError != null) Danger else TextSecondary, fontFamily = Barlow, fontSize = 13.5.sp)
+            if (s.emailBusy) mu.carfection.pos.ui.SendingLine(
+                (if (target.ids.size > 1) "Emailing ${target.ids.size} invoices" else "Emailing the invoice") + " — the PDF takes a few seconds…",
+            )
+            s.emailDone?.let { mu.carfection.pos.ui.SentLine(it, ok = true) }
+            s.emailError?.let { mu.carfection.pos.ui.SentLine(it, ok = false) }
             Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                 Box(Modifier.weight(1f).height(52.dp).background(InsetAlt, RoundedCornerShape(14.dp)).clickable(onClick = onClose), contentAlignment = Alignment.Center) {
                     Text(if (s.emailDone != null) "Done" else "Cancel", color = TextSecondary, fontFamily = Barlow, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
@@ -165,8 +169,9 @@ internal fun EmailInvoiceDialog(s: CounterUiState, vm: CounterViewModel, target:
                         .clickable(enabled = ok) { vm.emailInvoices(target, email) },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(
-                        if (s.emailBusy) "Sending…" else if (s.emailDone != null) "Send again" else "Send email",
+                    if (s.emailBusy) mu.carfection.pos.ui.BusyLabel("Sending…", TextMuted, 16.sp)
+                    else Text(
+                        if (s.emailDone != null) "Send again" else "Send email",
                         color = if (ok) AccentInk else TextMuted, fontFamily = Barlow, fontWeight = FontWeight.Bold, fontSize = 16.sp,
                     )
                 }

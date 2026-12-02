@@ -1009,7 +1009,8 @@ private fun ZReportDialog(
                         }
                         val ok = emailTo.isNotBlank() && !emailBusy
                         Box(Modifier.weight(1.4f).height(50.dp).background(if (ok) Accent else InsetAlt, RoundedCornerShape(13.dp)).clickable(enabled = ok, onClick = onSendEmail), contentAlignment = Alignment.Center) {
-                            Text(if (emailBusy) "Sending…" else "Send PDF", color = if (ok) AccentInk else TextMuted, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                            if (emailBusy) mu.carfection.pos.ui.BusyLabel("Sending…", TextMuted)
+                            else Text("Send PDF", color = if (ok) AccentInk else TextMuted, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 } else {

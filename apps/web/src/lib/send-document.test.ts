@@ -12,7 +12,7 @@ vi.mock("@/lib/supabase/rpc", () => ({
   checkoutDocumentIds: async () => [],
 }));
 
-import { sendDocument } from "./send-document";
+import { sendDocument, sendFailure } from "./send-document";
 
 type Row = Record<string, unknown> | null;
 
@@ -178,6 +178,20 @@ describe("sendDocument — a two-company shop (tyre centre)", () => {
       error: "That email address doesn't look right.",
       issued: { number: "Q-0001 + SQ-0001", status: "issued", parts: 2 },
     });
+  });
+});
+
+describe("sendFailure — both companies' quotes go side by side", () => {
+  it("is just the reason when nothing went", () => {
+    expect(sendFailure([{ ok: false, error: "Could not render the PDF: x", number: "Q-1" }, { ok: false, error: "y", number: "SQ-1" }]))
+      .toBe("Could not render the PDF: x");
+  });
+  it("names what went and what did not when only some did", () => {
+    expect(sendFailure([{ ok: true, number: "Q-1" }, { ok: false, error: "Could not render the PDF: x", number: "SQ-1" }]))
+      .toBe("Could not render the PDF: x (Q-1 went; SQ-1 did not.)");
+  });
+  it("is null when everything went", () => {
+    expect(sendFailure([{ ok: true, number: "Q-1" }, { ok: true, number: "SQ-1" }])).toBeNull();
   });
 });
 

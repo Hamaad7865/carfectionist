@@ -31,6 +31,10 @@ function footerTemplate(left: string): string {
   </div>`;
 }
 
+/** How long the last PDF's steps took on this isolate, as a Server-Timing value ("launch;dur=…,
+ *  …"). Diagnostics only: the PDF route echoes it so a slow render can be read from outside. */
+export let lastPdfTiming = "";
+
 export async function htmlToPdf(html: string, paginate?: PaginatedPdf): Promise<ArrayBuffer> {
   // ── Preferred: the Browser Rendering binding (deployed Worker) ──────────────
   let browserBinding: unknown;
@@ -41,8 +45,12 @@ export async function htmlToPdf(html: string, paginate?: PaginatedPdf): Promise<
   }
   if (browserBinding) {
     const puppeteer = (await import("@cloudflare/puppeteer")).default;
+    const t0 = Date.now();
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const browser = await puppeteer.launch(browserBinding as any);
+    const t1 = Date.now();
+    let t2 = t1;
+    let t3 = t1;
     try {
       const page = await browser.newPage();
       // "load", not "networkidle0": on Browser Run's Chrome 152 setContent never
@@ -50,6 +58,7 @@ export async function htmlToPdf(html: string, paginate?: PaginatedPdf): Promise<
       // 30 s (2026-11-03). "load" still waits for every <img> (banners, logo,
       // signature) — the scrollHeight measured below needs them laid out.
       await page.setContent(html, { waitUntil: "load" });
+      t2 = Date.now();
 
       let options: Record<string, unknown>;
       if (paginate) {
@@ -81,12 +90,14 @@ export async function htmlToPdf(html: string, paginate?: PaginatedPdf): Promise<
       }
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const pdf = (await page.pdf(options as any)) as Uint8Array;
+      t3 = Date.now();
       // Copy into a fresh ArrayBuffer (page.pdf's buffer may be Shared on workerd).
       const out = new ArrayBuffer(pdf.byteLength);
       new Uint8Array(out).set(pdf);
       return out;
     } finally {
       await browser.close();
+      lastPdfTiming = `launch;dur=${t1 - t0}, content;dur=${t2 - t1}, print;dur=${t3 - t2}, close;dur=${Date.now() - t3}`;
     }
   }
 

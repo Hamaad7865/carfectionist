@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Mail } from "lucide-react";
+import { Mail, Loader2 } from "lucide-react";
 import { Modal } from "@/components/ui/Modal";
 import { Field, inputCls, FormError } from "@/components/ui/form";
 import { sendReceiptEmailAction } from "./actions";
@@ -46,7 +46,7 @@ export function EmailReceiptButton({ docId, defaultEmail }: { docId: string; def
             </button>
             {!sentTo && (
               <button onClick={send} disabled={busy} className={btn("primary", "lg", "gap-2 px-5")}>
-                <Mail size={15} /> {busy ? "Sending…" : "Send"}
+                {busy ? <Loader2 size={15} className="animate-spin" /> : <Mail size={15} />} {busy ? "Sending…" : "Send"}
               </button>
             )}
           </div>

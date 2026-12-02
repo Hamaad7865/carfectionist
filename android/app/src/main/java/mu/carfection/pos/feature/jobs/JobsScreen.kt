@@ -243,6 +243,8 @@ private fun InvoiceDialog(s: JobsState, vm: JobsViewModel) {
 private fun ViewInvoiceDialog(s: JobsState, vm: JobsViewModel) {
     var email by remember(s.viewCustEmail) { mutableStateOf(s.viewCustEmail ?: "") }
     var phone by remember(s.viewCustPhone) { mutableStateOf(s.viewCustPhone ?: "") }
+    // Which button started the send under way, so only that one spins.
+    var via by remember { mutableStateOf<String?>(null) }
     Dialog(onDismissRequest = vm::closeInvoiceView, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Row(
             Modifier.width(880.dp).background(CardBg, RoundedCornerShape(22.dp)).border(1.dp, Hairline, RoundedCornerShape(22.dp)).padding(24.dp),
@@ -323,10 +325,11 @@ private fun ViewInvoiceDialog(s: JobsState, vm: JobsViewModel) {
                     FilledInput(value = email, onValueChange = { email = it }, placeholder = "customer@email.com", modifier = Modifier.weight(1f), bg = Inset)
                     Box(
                         Modifier.width(92.dp).height(48.dp).background(if (s.sendBusy || email.isBlank()) InsetAlt else Accent, RoundedCornerShape(12.dp))
-                            .clickable(enabled = !s.sendBusy && email.isNotBlank()) { vm.sendInvoice("email", email) },
+                            .clickable(enabled = !s.sendBusy && email.isNotBlank()) { via = "email"; vm.sendInvoice("email", email) },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text(if (s.sendBusy) "…" else "Send", fontFamily = Barlow, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = if (s.sendBusy || email.isBlank()) TextMuted else AccentInk)
+                        if (s.sendBusy && via == "email") mu.carfection.pos.ui.Spinner(TextMuted)
+                        else Text("Send", fontFamily = Barlow, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = if (s.sendBusy || email.isBlank()) TextMuted else AccentInk)
                     }
                 }
 
@@ -336,16 +339,21 @@ private fun ViewInvoiceDialog(s: JobsState, vm: JobsViewModel) {
                         FilledInput(value = phone, onValueChange = { phone = it }, placeholder = "+230 5XXX XXXX", modifier = Modifier.weight(1f), bg = Inset)
                         Box(
                             Modifier.width(92.dp).height(48.dp).background(if (s.sendBusy || phone.isBlank()) InsetAlt else Color(0xFF25D366), RoundedCornerShape(12.dp))
-                                .clickable(enabled = !s.sendBusy && phone.isNotBlank()) { vm.sendInvoice("whatsapp", phone) },
+                                .clickable(enabled = !s.sendBusy && phone.isNotBlank()) { via = "whatsapp"; vm.sendInvoice("whatsapp", phone) },
                             contentAlignment = Alignment.Center,
                         ) {
-                            Text(if (s.sendBusy) "…" else "Send", fontFamily = Barlow, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = if (s.sendBusy || phone.isBlank()) TextMuted else Color(0xFF06231A))
+                            if (s.sendBusy && via == "whatsapp") mu.carfection.pos.ui.Spinner(TextMuted)
+                            else Text("Send", fontFamily = Barlow, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = if (s.sendBusy || phone.isBlank()) TextMuted else Color(0xFF06231A))
                         }
                     }
                 }
 
-                s.sendDone?.let { Text(it, fontFamily = Barlow, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Success) }
-                s.sendError?.let { Text(it, fontFamily = Barlow, fontWeight = FontWeight.Medium, fontSize = 12.5.sp, color = Danger) }
+                if (s.sendBusy) mu.carfection.pos.ui.SendingLine(
+                    (if (s.viewInvoiceBills.size > 1) "Sending ${s.viewInvoiceBills.size} invoices" else "Sending the invoice") +
+                        (if (via == "whatsapp") " on WhatsApp" else " by email") + " — the PDF takes a few seconds…",
+                )
+                s.sendDone?.let { mu.carfection.pos.ui.SentLine(it, ok = true) }
+                s.sendError?.let { mu.carfection.pos.ui.SentLine(it, ok = false) }
             }
         }
     }

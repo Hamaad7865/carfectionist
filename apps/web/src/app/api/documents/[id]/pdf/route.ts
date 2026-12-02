@@ -1,7 +1,7 @@
 import { getDocumentProps } from "@/lib/supabase/queries/render";
 import { getSessionContext } from "@/lib/auth/session";
 import { renderDocumentPdf } from "@/lib/pdf/document-pdf";
-import { PdfConfigError } from "@/lib/pdf/render";
+import { PdfConfigError, lastPdfTiming } from "@/lib/pdf/render";
 import { bearerClient } from "@/lib/auth/bearer";
 
 // Two ways in: the browser's cookie session, or the tablet's Supabase token as a Bearer header
@@ -19,7 +19,9 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
     if (!session) return new Response("Unauthorized", { status: 401 });
   }
 
+  const tProps = Date.now();
   const props = await getDocumentProps(id, bearer?.sb);
+  const propsMs = Date.now() - tProps;
   if (!props) return new Response("Not found", { status: 404 });
 
   try {
@@ -28,6 +30,8 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
       headers: {
         "Content-Type": "application/pdf",
         "Content-Disposition": `inline; filename="${props.number ?? "document"}.pdf"`,
+        // Where a slow PDF's time went (render.ts lastPdfTiming).
+        "Server-Timing": `props;dur=${propsMs}, ${lastPdfTiming}`,
       },
     });
   } catch (e) {

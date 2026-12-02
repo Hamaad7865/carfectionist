@@ -7,6 +7,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import java.io.File
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.add
@@ -703,12 +705,16 @@ class JobsViewModel @Inject constructor(
         viewModelScope.launch {
             // An invoice is never issued by its send (only quotations are) — the
             // outcome's issued fields stay null here.
-            var err: String? = null
-            for (each in ids) {
-                err = runCatching { sendApi.send(each, channel, to.trim(), note.trim().take(300), session.deviceId()).error }
-                    .getOrElse { it.message ?: "Network error" }
-                if (err != null) break
-            }
+            // Every bill at the same time: each one's PDF takes ~10 s to build on the server.
+            val device = runCatching { session.deviceId() }.getOrNull()
+            val err: String? = kotlinx.coroutines.coroutineScope {
+                ids.map { each ->
+                    async {
+                        runCatching { sendApi.send(each, channel, to.trim(), note.trim().take(300), device).error }
+                            .getOrElse { it.message ?: "Network error" }
+                    }
+                }.awaitAll()
+            }.firstOrNull { it != null }
             _s.update { cur ->
                 // A late reply must never stamp a different visit's dialog (switching between
                 // this visit's own bills keeps it).

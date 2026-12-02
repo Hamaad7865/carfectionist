@@ -140,6 +140,8 @@ export async function sendDocument(i: SendDocumentInput): Promise<SendDocumentRe
   // Acceptance stays where it is — the signature pad and convert_quote_to_invoice.
   let issued: { number: string; status: string; parts?: number } | undefined;
   let ids: string[] = [i.docId];
+  // Each document's number, to say which went when only some did.
+  const numbers = new Map<string, string>(d.number ? [[i.docId, d.number as string]] : []);
   if (!d.number) {
     if (d.doc_type !== "quote") {
       // Issuing one of these is a fiscal act — the number, the stock and the till all
@@ -159,42 +161,62 @@ export async function sendDocument(i: SendDocumentInput): Promise<SendDocumentRe
       // each numbered in its own series — and the customer gets every one of them.
       const rows = await issueAcrossCompanies(sb, i.docId, { idempotencyKey: `quote-send:${i.docId}` });
       ids = rows.map((r) => r.id);
+      for (const r of rows) if (r.number) numbers.set(r.id, r.number);
       issued = { number: rows.map((r) => r.number ?? "").join(" + "), status: rows[0].status, parts: rows.length };
     } catch (e) {
       return { ok: false, error: `Couldn't issue this quotation to send it: ${(e as Error).message}` };
     }
   } else if (i.wholeGroup) {
-    ids = await groupDocumentIds(sb, i.docId);
+    const group = await groupDocumentIds(sb, i.docId);
+    ids = group.map((g) => g.id);
+    for (const g of group) if (g.number) numbers.set(g.id, g.number);
   }
 
-  // One document after another; a failure part-way says how far it got.
-  for (let k = 0; k < ids.length; k++) {
-    // The document already loaded above needs no second read unless this send just issued it.
-    const r = await deliverOne({ ...i, docId: ids[k] }, !issued && ids[k] === i.docId ? d : null);
-    if (!r.ok) {
-      const error = ids.length > 1 && k > 0 ? `${r.error} (${k} of ${ids.length} quotes were sent before this.)` : r.error;
-      return issued ? { ok: false, error, issued } : { ok: false, error };
-    }
-  }
-  return { ok: true, issued };
+  // Every company's document at the same time: each one's PDF takes ~10 s to render, so one
+  // after another made a two-company quote take ~24 s (2026-12-02). Each delivery is its own
+  // document, PDF and mail, so nothing is shared between them.
+  // The document already loaded above needs no second read unless this send just issued it.
+  const results = await Promise.all(
+    ids.map((id) =>
+      deliverOne({ ...i, docId: id }, !issued && id === i.docId ? d : null).then(
+        (r): DeliverResult => ({ ...r, number: numbers.get(id) }),
+        (e): DeliverResult => ({ ok: false, error: (e as Error).message || "Sending failed.", number: numbers.get(id) }),
+      ),
+    ),
+  );
+  const error = sendFailure(results);
+  if (error === null) return { ok: true, issued };
+  return issued ? { ok: false, error, issued } : { ok: false, error };
 }
+
+/** null when every document went; else the first reason, saying which went when only some did
+ *  (the customer has those already). */
+export function sendFailure(results: DeliverResult[]): string | null {
+  const failed = results.filter((r): r is Extract<DeliverResult, { ok: false }> => !r.ok);
+  if (failed.length === 0) return null;
+  const went = results.flatMap((r) => (r.ok && r.number ? [r.number] : []));
+  if (went.length === 0) return failed[0].error;
+  return `${failed[0].error} (${went.join(" and ")} went; ${failed.map((f) => f.number ?? "the other").join(" and ")} did not.)`;
+}
+
+export type DeliverResult = { ok: true; number?: string } | { ok: false; error: string; number?: string };
 
 /** Every live document of the two-company sale or quote this one belongs to, in company order —
  *  just this one when it stands alone (every Carfectionist document). */
-async function groupDocumentIds(sb: SupabaseClient<any>, docId: string): Promise<string[]> {
+async function groupDocumentIds(sb: SupabaseClient<any>, docId: string): Promise<{ id: string; number: string | null }[]> {
   const { data: self } = await sb.from("documents").select("checkout_group_id, doc_type").eq("id", docId).maybeSingle();
   const group = (self as any)?.checkout_group_id as string | null | undefined;
-  if (!group) return [docId];
+  if (!group) return [{ id: docId, number: null }];
   const [{ data: docs }, { data: ents }] = await Promise.all([
     sb.from("documents").select("id, legal_entity_id, number").eq("checkout_group_id", group).eq("doc_type", (self as any).doc_type).neq("status", "void"),
     sb.from("legal_entities").select("id, sort_order").order("sort_order").order("id"),
   ]);
   const order = new Map(((ents ?? []) as any[]).map((e, n) => [e.id as string, n]));
   const live = ((docs ?? []) as any[]).filter((x) => x.number);
-  if (live.length === 0) return [docId];
+  if (live.length === 0) return [{ id: docId, number: null }];
   return live
     .sort((a, b) => (order.get(a.legal_entity_id) ?? 99) - (order.get(b.legal_entity_id) ?? 99))
-    .map((x) => x.id as string);
+    .map((x) => ({ id: x.id as string, number: (x.number as string) ?? null }));
 }
 
 /** Deliver ONE issued document: render its own PDF (its own company's letterhead) and send it. */

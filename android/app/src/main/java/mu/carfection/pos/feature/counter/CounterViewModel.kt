@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.launch
 import mu.carfection.pos.core.data.CartLine
 import mu.carfection.pos.core.data.CatalogRepository
@@ -1318,9 +1319,12 @@ class CounterViewModel @Inject constructor(
         local.value = s.copy(emailBusy = true, emailError = null, emailDone = null)
         viewModelScope.launch {
             val device = runCatching { session.deviceId() }.getOrNull()
-            val errors = target.ids.mapNotNull { id ->
-                runCatching { sendApi.send(id, "email", addr, null, device).error }.getOrElse { it.message ?: "Network error" }
-            }
+            // Every company's invoice at the same time: each PDF takes ~10 s to build on the server.
+            val errors = kotlinx.coroutines.coroutineScope {
+                target.ids.map { id ->
+                    async { runCatching { sendApi.send(id, "email", addr, null, device).error }.getOrElse { it.message ?: "Network error" } }
+                }.awaitAll()
+            }.filterNotNull()
             local.value = if (errors.isEmpty()) local.value.copy(emailBusy = false, emailDone = (if (target.ids.size > 1) "${target.ids.size} invoices" else "Invoice") + " sent to $addr ✓")
             else local.value.copy(emailBusy = false, emailError = "Email didn’t go: ${errors.first()}")
         }
