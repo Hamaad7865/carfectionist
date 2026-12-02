@@ -5,7 +5,7 @@ import { DeviceCard } from "@/features/pos/DeviceCards";
 import { ClosePeriodButton } from "@/features/pos/ClosePeriodButton";
 import { monthLabel } from "@/features/pos/month-label";
 import { formatMUR } from "@/lib/money";
-import { muDate } from "@/lib/mu-date";
+import { muDate, muDateTime } from "@/lib/mu-date";
 
 export default async function PointOfSalePage() {
   const [data, session] = await Promise.all([getPosOverview(), getSessionContext()]);
@@ -46,6 +46,49 @@ export default async function PointOfSalePage() {
             <DeviceCard key={d.code} device={d} />
           ))}
         </div>
+        {/* ...but it must never vanish for good: its settings page (where it is switched back on)
+            is only reachable from here. A switched-off tablet still signs in and sells, so say
+            when one is in use — that is usually a tablet switched off by mistake. */}
+        {(() => {
+          const off = data.devices.filter((d) => !d.isActive && !d.isBackOffice && d.id);
+          if (off.length === 0) return null;
+          const inUse = off.filter((d) => d.online).length;
+          return (
+            <details className="group mt-3 rounded-[14px] border border-line bg-card" open={inUse > 0}>
+              <summary className="flex cursor-pointer list-none items-center gap-2 px-4 py-2.5 text-[12.5px] font-bold text-body">
+                <span className="text-faint transition-transform group-open:rotate-90">›</span>
+                Switched-off devices ({off.length})
+                {inUse > 0 && (
+                  <span className="rounded-[5px] bg-amber/15 px-1.5 py-0.5 text-[10px] font-bold text-amber-ink">
+                    {inUse} still in use
+                  </span>
+                )}
+              </summary>
+              {off.map((d) => (
+                <div key={d.code} className="flex items-center gap-3 border-t border-line px-4 py-2.5">
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-[13px] font-semibold text-ink-strong">
+                      {d.name}
+                      {d.name !== d.code && <span className="ml-1.5 text-[11.5px] font-normal text-faint">#{d.code}</span>}
+                    </div>
+                    <div className="truncate text-[11.5px] text-muted">
+                      {[d.model, d.appVersion && `v${d.appVersion}`, d.lastSeen && `last seen ${muDateTime(d.lastSeen)}`].filter(Boolean).join(" · ")}
+                    </div>
+                  </div>
+                  {d.online && (
+                    <span className="shrink-0 rounded-[5px] bg-[rgba(13,167,124,0.14)] px-1.5 py-0.5 text-[9px] font-bold tracking-wide text-mint">ONLINE</span>
+                  )}
+                  <a
+                    href={`/point-of-sale/${encodeURIComponent(d.code)}?tab=settings`}
+                    className="flex h-8 shrink-0 items-center rounded-[9px] border border-line-2 px-3 text-[12px] font-bold text-body hover:border-brand"
+                  >
+                    Switch back on
+                  </a>
+                </div>
+              ))}
+            </details>
+          );
+        })()}
       </div>
 
       {/* Recent cash-ups (moved here from Reports) */}
