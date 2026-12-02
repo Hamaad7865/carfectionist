@@ -807,6 +807,7 @@ class QuoteViewModel @Inject constructor(
     // The till that rang it — issue_document stamps the service for the cash-up.
     // Null when nothing is open (reception billing): the sale still lands in the day.
     private val till: mu.carfection.pos.core.data.TillRepository,
+    private val tray: mu.carfection.pos.core.data.SendTray,
 ) : ViewModel() {
     private val _s = MutableStateFlow(QuoteState())
     val state = _s.asStateFlow()
@@ -2877,26 +2878,34 @@ class QuoteViewModel @Inject constructor(
      *
      *  An unsaved builder saves first, exactly as [create] does, so Send and Accept
      *  behave alike from a fresh quote. */
-    fun sendToCustomer(channel: String, to: String, note: String = "") {
+    fun sendToCustomer(channel: String, to: String, note: String = ""): Boolean {
         val s = _s.value
-        if (to.isBlank() || s.sendBusy) return
-        val cid = s.customerId ?: run { _s.update { it.copy(sendError = "No customer on this quote") }; return }
-        if (s.quoteId == null && !s.linesLoaded) { _s.update { it.copy(sendError = "Items still loading — wait a moment.") }; return }
-        if (s.quoteId == null && s.lines.isEmpty()) { _s.update { it.copy(sendError = "Add a line before sending.") }; return }
+        if (to.isBlank() || s.sendBusy) return false
+        val cid = s.customerId ?: run { _s.update { it.copy(sendError = "No customer on this quote") }; return false }
+        if (s.quoteId == null && !s.linesLoaded) { _s.update { it.copy(sendError = "Items still loading — wait a moment.") }; return false }
+        if (s.quoteId == null && s.lines.isEmpty()) { _s.update { it.copy(sendError = "Add a line before sending.") }; return false }
         // Sending issues the draft on the way out (same gate as Accept) — see discountBlockReason.
-        discountBlockReason(s)?.let { reason -> _s.update { it.copy(sendError = reason) }; return }
-        _s.update { it.copy(sendBusy = true, sendError = null, sendDone = null) }
-        viewModelScope.launch {
+        discountBlockReason(s)?.let { reason -> _s.update { it.copy(sendError = reason) }; return false }
+        // The send runs in the background (core/data/SendTray): the window closes at once and a
+        // card at the bottom says how it went — the PDF alone takes ~8 s to build (2026-12-02).
+        // This screen still applies the result while it is open (a send numbers a draft).
+        val group = (s.checkoutGroupId?.let { g -> s.quotes.count { it.checkoutGroupId == g } } ?: 0) > 1
+        val parts = companyParts(s).size.takeIf { it > 1 && (s.status == "draft" || s.amending) }
+            ?: s.checkoutGroupId?.let { g -> s.quotes.count { it.checkoutGroupId == g } }?.takeIf { it > 1 } ?: 1
+        val via = if (channel == "email") "by email" else "on WhatsApp"
+        var savedId: String? = null
+        val firstTry: suspend () -> QuoteSend = firstTry@{
             // Sent from elsewhere (or by an earlier send whose delivery failed): re-saving the
             // screen would write it over the issued quote. Reload instead (StaleDraft.kt).
-            staleDraftRow(s)?.let { stopOnStale(it); return@launch }
+            staleDraftRow(s)?.let { row ->
+                stopOnStale(row)
+                return@firstTry QuoteSend(null, mu.carfection.pos.core.network.SendOutcome(staleDraftMessage(row.number)))
+            }
             val saved = runCatching {
                 if (s.status == "draft" || s.amending) api.saveQuoteDraft(s.quoteId, cid, s.vehicleId, linesJson(s), docDiscountKind(s), docDiscountValue(s), s.discountReason, intakeJson(s)).id
                 else s.quoteId ?: error("This quote hasn't been saved yet")
-            }.getOrElse { e ->
-                _s.update { it.copy(sendBusy = false, sendError = e.uiMessage()) }
-                return@launch
-            }
+            }.getOrElse { e -> return@firstTry QuoteSend(null, mu.carfection.pos.core.network.SendOutcome(e.uiMessage())) }
+            savedId = saved
             // Learn the id the MOMENT it exists, so the guard below can stay strict. Without
             // this, a send started from an unsaved builder and answered after the operator
             // moved on would match a state whose quoteId is null — stamping this quote's id,
@@ -2905,9 +2914,30 @@ class QuoteViewModel @Inject constructor(
             _s.update { if (it.quoteId == null && it.customerId == cid) it.copy(quoteId = saved) else it }
             // A quote already issued one per company resends the whole visit — the customer
             // always gets every company's quote together, as the back office's "Resend both" does.
-            val group = (s.checkoutGroupId?.let { g -> s.quotes.count { it.checkoutGroupId == g } } ?: 0) > 1
             val out = runCatching { sendApi.send(saved, channel, to.trim(), note.trim().take(300), session.deviceId(), group) }
-                .getOrElse { SendOutcome(it.message ?: "Network error") }
+                .getOrElse { mu.carfection.pos.core.network.SendOutcome(it.message ?: "Network error") }
+            QuoteSend(saved, out)
+        }
+        val pending = tray.start(
+            key = "quote:${s.quoteId ?: "new"}:$channel:${to.trim()}",
+            sending = (if (parts > 1) "Sending $parts quotations" else "Sending ${s.ref?.takeIf { s.status != "draft" } ?: "the quotation"}") + " $via to ${to.trim()}…",
+            sent = { r -> if (r.out.issuedParts > 1 || group) "${maxOf(r.out.issuedParts, parts)} quotations sent $via ✓" else (r.out.issuedNumber ?: s.ref?.takeIf { s.status != "draft" } ?: "Quotation") + " sent $via ✓" },
+            error = { r -> r.out.error },
+            // Once saved (and numbered), Retry resends every company's quote, never a second save.
+            retryBlock = {
+                val id = savedId
+                if (id == null) firstTry()
+                else QuoteSend(id, runCatching { sendApi.send(id, channel, to.trim(), note.trim().take(300), session.deviceId(), true) }
+                    .getOrElse { mu.carfection.pos.core.network.SendOutcome(it.message ?: "Network error") })
+            },
+            block = firstTry,
+        )
+        _s.update { it.copy(sendBusy = true, sendError = null, sendDone = null) }
+        viewModelScope.launch {
+            val r = runCatching { pending.await() }.getOrNull()
+            if (r?.saved == null) { _s.update { it.copy(sendBusy = false, sendError = r?.out?.error) }; return@launch }
+            val saved = r.saved
+            val out = r.out
             _s.update { cur ->
                 // A late result must not stamp a DIFFERENT quote's dialog (the
                 // operator may have dismissed and accepted another quote meanwhile).
@@ -2953,7 +2983,10 @@ class QuoteViewModel @Inject constructor(
                 } else if (out.issuedNumber != null) loadQuotes()
             }
         }
+        return true
     }
+
+    private data class QuoteSend(val saved: String?, val out: mu.carfection.pos.core.network.SendOutcome)
 
     private fun sendDoneText(out: mu.carfection.pos.core.network.SendOutcome, channel: String): String = when {
         out.issuedParts > 1 -> "${out.issuedParts} quotes sent ${if (channel == "email") "by email" else "on WhatsApp"} ✓"

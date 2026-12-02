@@ -151,6 +151,9 @@ fun QuoteScreen(onGoIntake: () -> Unit, onViewJob: () -> Unit, onGoCheckout: () 
         var note by remember { mutableStateOf(SEND_NOTE_PRESETS.first().second) }
         // Which button started the send under way, so only that one spins.
         var via by remember { mutableStateOf<String?>(null) }
+        // The send carries on in the background with its own card at the bottom of the screen
+        // (core/data/SendTray), so the window goes the moment it is handed over — as Done does.
+        val closeAfterSend = { viewModel.clearToast(); if (jobId != null) viewModel.back() else viewModel.closeSend() }
         // A quote two companies sell goes out as one quote each; one already split resends them all.
         val sendCount = viewModel.companyParts(s).size.takeIf { it > 1 && (s.status == "draft" || s.amending) }
             ?: s.checkoutGroupId?.let { g -> s.quotes.count { it.checkoutGroupId == g } }?.takeIf { it > 1 }
@@ -198,7 +201,7 @@ fun QuoteScreen(onGoIntake: () -> Unit, onViewJob: () -> Unit, onGoCheckout: () 
                     // The spinner sits on the button that was tapped, and only there.
                     Box(
                         Modifier.width(96.dp).height(48.dp).background(Accent, RoundedCornerShape(13.dp))
-                            .clickable(enabled = !s.sendBusy && email.isNotBlank()) { via = "email"; viewModel.sendToCustomer("email", email, note) },
+                            .clickable(enabled = !s.sendBusy && email.isNotBlank()) { via = "email"; if (viewModel.sendToCustomer("email", email, note)) closeAfterSend() },
                         contentAlignment = Alignment.Center,
                     ) {
                         if (s.sendBusy && via == "email") mu.carfection.pos.ui.Spinner(AccentInk)
@@ -209,7 +212,7 @@ fun QuoteScreen(onGoIntake: () -> Unit, onViewJob: () -> Unit, onGoCheckout: () 
                     MiniLabel("WHATSAPP")
                     Row(horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.CenterVertically) {
                         FilledInput(value = phone, onValueChange = { phone = it }, placeholder = "+230 5XXX XXXX", modifier = Modifier.weight(1f), bg = Inset)
-                        Box(Modifier.width(96.dp).height(48.dp).background(Color(0xFF25D366), RoundedCornerShape(13.dp)).clickable(enabled = !s.sendBusy && phone.isNotBlank()) { via = "whatsapp"; viewModel.sendToCustomer("whatsapp", phone, note) }, contentAlignment = Alignment.Center) {
+                        Box(Modifier.width(96.dp).height(48.dp).background(Color(0xFF25D366), RoundedCornerShape(13.dp)).clickable(enabled = !s.sendBusy && phone.isNotBlank()) { via = "whatsapp"; if (viewModel.sendToCustomer("whatsapp", phone, note)) closeAfterSend() }, contentAlignment = Alignment.Center) {
                             if (s.sendBusy && via == "whatsapp") mu.carfection.pos.ui.Spinner(Color(0xFF06231A))
                             else Text(sendLabel, fontFamily = Barlow, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = Color(0xFF06231A))
                         }

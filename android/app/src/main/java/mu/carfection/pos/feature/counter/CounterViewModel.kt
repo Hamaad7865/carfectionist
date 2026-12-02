@@ -795,6 +795,7 @@ class CounterViewModel @Inject constructor(
     private val openQuoteBus: mu.carfection.pos.core.data.OpenQuoteBus,
     private val sendApi: mu.carfection.pos.core.network.DocumentSendApi,
     private val pdfApi: mu.carfection.pos.core.network.DocumentPdfApi,
+    private val tray: mu.carfection.pos.core.data.SendTray,
 ) : ViewModel() {
 
     private val local = MutableStateFlow(CounterUiState())
@@ -1307,27 +1308,33 @@ class CounterViewModel @Inject constructor(
      * AS the cashier (/api/documents/{id}/send, channel "email") — the shop's own sender, never the
      * WhatsApp number. Blocked off the tyre centre like the rest of this section.
      */
-    fun emailInvoices(target: DeviceShareTarget, to: String) {
+    fun emailInvoices(target: DeviceShareTarget, to: String): Boolean {
         val s = local.value
-        if (!s.deviceShare || s.emailBusy) return
+        if (!s.deviceShare) return false
         val addr = to.trim()
         // The same shape the server accepts for a customer email (send-document.ts).
         if (!Regex("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$").matches(addr)) {
             local.value = s.copy(emailError = "That email address doesn’t look right.", emailDone = null)
-            return
+            return false
         }
-        local.value = s.copy(emailBusy = true, emailError = null, emailDone = null)
-        viewModelScope.launch {
+        // In the background (core/data/SendTray): the PDF alone takes ~8 s to build, so the
+        // window closes at once and a card at the bottom of the screen says how it went.
+        val what = if (target.ids.size > 1) "${target.ids.size} invoices" else (target.numbers.firstOrNull() ?: "the invoice")
+        tray.start<List<String>>(
+            key = "invoice:${target.ids.sorted().joinToString(",")}:email:$addr",
+            sending = "Emailing $what to $addr…",
+            sent = { (if (target.ids.size > 1) "${target.ids.size} invoices" else target.numbers.firstOrNull() ?: "Invoice") + " sent to $addr ✓" },
+            error = { errs -> errs.firstOrNull()?.let { "Email didn’t go: $it" } },
+        ) {
             val device = runCatching { session.deviceId() }.getOrNull()
-            // Every company's invoice at the same time: each PDF takes ~10 s to build on the server.
-            val errors = kotlinx.coroutines.coroutineScope {
+            // Every company's invoice at the same time: each PDF takes ~8 s to build on the server.
+            kotlinx.coroutines.coroutineScope {
                 target.ids.map { id ->
                     async { runCatching { sendApi.send(id, "email", addr, null, device).error }.getOrElse { it.message ?: "Network error" } }
                 }.awaitAll()
             }.filterNotNull()
-            local.value = if (errors.isEmpty()) local.value.copy(emailBusy = false, emailDone = (if (target.ids.size > 1) "${target.ids.size} invoices" else "Invoice") + " sent to $addr ✓")
-            else local.value.copy(emailBusy = false, emailError = "Email didn’t go: ${errors.first()}")
         }
+        return true
     }
 
     fun closeEmail() { local.value = local.value.copy(emailBusy = false, emailDone = null, emailError = null) }

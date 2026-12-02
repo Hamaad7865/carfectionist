@@ -166,7 +166,7 @@ internal fun EmailInvoiceDialog(s: CounterUiState, vm: CounterViewModel, target:
                 val ok = email.isNotBlank() && !s.emailBusy
                 Box(
                     Modifier.weight(1.4f).height(52.dp).background(if (ok) Accent else InsetAlt, RoundedCornerShape(14.dp))
-                        .clickable(enabled = ok) { vm.emailInvoices(target, email) },
+                        .clickable(enabled = ok) { if (vm.emailInvoices(target, email)) onClose() },
                     contentAlignment = Alignment.Center,
                 ) {
                     if (s.emailBusy) mu.carfection.pos.ui.BusyLabel("Sending…", TextMuted, 16.sp)

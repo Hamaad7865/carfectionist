@@ -283,6 +283,7 @@ class JobsViewModel @Inject constructor(
     // Null when nothing is open (workshop billing): the sale still lands in the day.
     private val till: mu.carfection.pos.core.data.TillRepository,
     private val appointmentFromJobBus: AppointmentFromJobBus,
+    private val tray: mu.carfection.pos.core.data.SendTray,
 ) : ViewModel() {
     private var appUserId: String? = null
     private val _s = MutableStateFlow(JobsState())
@@ -694,20 +695,29 @@ class JobsViewModel @Inject constructor(
         }
     }
 
-    /** The server renders the invoice PDF and delivers it as the operator (email or WhatsApp). */
+    /** The server renders the invoice PDF and delivers it as the operator (email or WhatsApp).
+     *  It runs in the background (core/data/SendTray): the PDF alone takes ~8 s to build, so the
+     *  button frees at once and a card at the bottom of the screen says how it went. */
     fun sendInvoice(channel: String, to: String, note: String = "") {
         val id = _s.value.viewInvoiceId ?: return
-        if (to.isBlank() || _s.value.sendBusy) return
+        if (to.isBlank()) return
         // Every bill of the visit, the one on screen first: a split visit is one invoice per
         // company, and the customer is owed both.
         val ids = listOf(id) + _s.value.viewInvoiceBills.map { it.id }.filter { it != id }
-        _s.update { it.copy(sendBusy = true, sendDone = null, sendError = null) }
-        viewModelScope.launch {
-            // An invoice is never issued by its send (only quotations are) — the
-            // outcome's issued fields stay null here.
-            // Every bill at the same time: each one's PDF takes ~10 s to build on the server.
+        val numbers = _s.value.viewInvoiceBills.mapNotNull { b -> b.number }
+        val via = if (channel == "email") "by email" else "on WhatsApp"
+        val what = if (ids.size > 1) "${ids.size} invoices" else (numbers.firstOrNull() ?: "the invoice")
+        _s.update { it.copy(sendDone = null, sendError = null) }
+        tray.start<String?>(
+            key = "invoice:${ids.sorted().joinToString(",")}:$channel:${to.trim()}",
+            sending = "Sending $what $via to ${to.trim()}…",
+            sent = { (if (ids.size > 1) "${ids.size} invoices" else numbers.firstOrNull() ?: "Invoice") + " sent $via ✓" },
+            error = { it },
+        ) {
+            // Every bill at the same time: each one's PDF takes ~8 s to build on the server.
+            // An invoice is never issued by its send (only quotations are).
             val device = runCatching { session.deviceId() }.getOrNull()
-            val err: String? = kotlinx.coroutines.coroutineScope {
+            kotlinx.coroutines.coroutineScope {
                 ids.map { each ->
                     async {
                         runCatching { sendApi.send(each, channel, to.trim(), note.trim().take(300), device).error }
@@ -715,16 +725,6 @@ class JobsViewModel @Inject constructor(
                     }
                 }.awaitAll()
             }.firstOrNull { it != null }
-            _s.update { cur ->
-                // A late reply must never stamp a different visit's dialog (switching between
-                // this visit's own bills keeps it).
-                if (cur.viewInvoiceId == null || cur.viewInvoiceId !in ids) cur
-                else if (err == null) cur.copy(
-                    sendBusy = false,
-                    sendDone = (if (ids.size > 1) "${ids.size} invoices sent" else "Sent") + if (channel == "email") " by email ✓" else " on WhatsApp ✓",
-                )
-                else cur.copy(sendBusy = false, sendError = err)
-            }
         }
     }
 

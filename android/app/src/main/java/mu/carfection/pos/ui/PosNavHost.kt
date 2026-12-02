@@ -57,6 +57,8 @@ class RootViewModel @Inject constructor(
     private val api: PosApi,
     private val tillRepo: mu.carfection.pos.core.data.TillRepository,
     private val deviceRole: mu.carfection.pos.core.data.DeviceRoleRepository,
+    /** Background sends (emails, WhatsApp) and their cards — shown over every screen below. */
+    val sendTray: mu.carfection.pos.core.data.SendTray,
 ) : ViewModel() {
     val isLoggedIn = session.isLoggedIn
     val staffName: String get() = session.userName
@@ -353,6 +355,7 @@ fun PosApp(rootViewModel: RootViewModel = hiltViewModel()) {
                 }
             }
         }
+        if (loggedIn == true) SendTrayCards(rootViewModel.sendTray, Modifier.align(Alignment.BottomCenter))
         mu.carfection.pos.feature.update.UpdateOverlay(updateVm)
         if (!splashShown) SplashOverlay(onDone = rootViewModel::markSplashShown)
     }
