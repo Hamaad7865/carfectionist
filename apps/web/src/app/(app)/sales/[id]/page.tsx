@@ -119,7 +119,7 @@ export default async function DocumentDetailPage({
   if (doc.status === "draft") redirect(`/sales/${id}/edit`);
   // The tyre centre's "Send on WhatsApp" names the company that issued THIS bill (a two-company
   // sale has two), the same name its receipt prints. Nobody else reads it, so nobody else pays for it.
-  const shopName = session && hasDeviceWhatsAppShare(session.tenantId) && doc.number ? (await getReceipt(id))?.studioName : undefined;
+  const shopName = session && hasDeviceWhatsAppShare(session.tenantId) && doc.docType === "invoice" && doc.number ? (await getReceipt(id))?.studioName : undefined;
   // Statements are receivables — same floor as Reports (owner/manager/accountant).
   const canStatement = !!session && ["owner", "manager", "accountant"].includes(session.role);
   // reverse_payment is owner/manager only — same floor the RPC itself enforces.

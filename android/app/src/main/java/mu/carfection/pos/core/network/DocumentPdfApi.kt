@@ -60,7 +60,8 @@ class DocumentPdfApi @Inject constructor(
         return try {
             val code = conn.responseCode
             if (code !in 200..299) return when (code) {
-                401, 403 -> "This account can't share invoices."
+                401 -> "Couldn't sign in to get the PDF — sign in again and retry."
+                403 -> "This account can't share invoices."
                 404 -> "That invoice wasn't found."
                 503 -> "The invoice PDF isn't available right now."
                 else -> "Couldn't get the invoice PDF (HTTP $code)."
