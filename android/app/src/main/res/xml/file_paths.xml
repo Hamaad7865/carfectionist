@@ -4,4 +4,6 @@
     <cache-path name="job_photos" path="job_photos/" />
     <!-- The downloaded update APK, handed to the system installer via a content:// URI. -->
     <cache-path name="updates" path="updates/" />
+    <!-- Invoice PDFs handed to the WhatsApp app on this tablet ("Send on WhatsApp"). Cleared on every share. -->
+    <cache-path name="shared_docs" path="shared_docs/" />
 </paths>

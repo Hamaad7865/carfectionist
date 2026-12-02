@@ -79,10 +79,30 @@ import java.util.UUID
 import mu.carfection.pos.core.network.uiMessage
 import javax.inject.Inject
 
+/** The invoices "Send on WhatsApp" would hand over, and the number to start from. */
+data class DeviceShareTarget(
+    val ids: List<String>,
+    val numbers: List<String?>,
+    val totalCents: Long,
+    val shopName: String,
+    val phone: String = "",
+)
+
+/** The PDFs are saved on the tablet and ready for the WhatsApp app — the dialog opens it. */
+data class DeviceShareReady(val uris: List<android.net.Uri>, val caption: String, val digits: String)
+
 /** Everything the counter screen renders. Totals are always derived, never stored. */
 data class CounterUiState(
     /** False for the tyre centre — no WhatsApp anywhere (TenantFeatures.hasWhatsApp). */
     val whatsapp: Boolean = true,
+    /** True for the tyre centre — "Send on WhatsApp" through the app on this tablet
+     *  (TenantFeatures.hasDeviceWhatsAppShare). Nothing here uses the server send above. */
+    val deviceShare: Boolean = false,
+    val shareBusy: Boolean = false,
+    val shareReady: DeviceShareReady? = null,
+    val shareError: String? = null,
+    /** The past sale being previewed in the history viewer, as something to share. */
+    val viewShare: DeviceShareTarget? = null,
     val query: String = "",
     val tab: String = "All", // category filter
     val catQuery: String = "", // narrows the category rail (189 accessories ≠ browsable)
@@ -767,6 +787,7 @@ class CounterViewModel @Inject constructor(
     private val openJobBus: mu.carfection.pos.core.data.OpenJobBus,
     private val openQuoteBus: mu.carfection.pos.core.data.OpenQuoteBus,
     private val sendApi: mu.carfection.pos.core.network.DocumentSendApi,
+    private val pdfApi: mu.carfection.pos.core.network.DocumentPdfApi,
 ) : ViewModel() {
 
     private val local = MutableStateFlow(CounterUiState())
@@ -829,6 +850,7 @@ class CounterViewModel @Inject constructor(
         }
         viewModelScope.launch { catalog.products.collect { allProducts = it } }
         viewModelScope.launch { catalog.hasWhatsAppFlow.collect { w -> local.value = local.value.copy(whatsapp = w) } }
+        viewModelScope.launch { catalog.hasDeviceWhatsAppShareFlow.collect { w -> local.value = local.value.copy(deviceShare = w) } }
         viewModelScope.launch { catalog.customers.collect { allCustomers = it } }
         // Sales held on this tablet — the cashier has to be able to see them, and see the
         // invoice number each one is finally given.
@@ -903,6 +925,7 @@ class CounterViewModel @Inject constructor(
             carwashPct = cur.carwashPct, policyDefaults = cur.policyDefaults,
             allowNegativeStock = cur.allowNegativeStock,
             whatsapp = cur.whatsapp,
+            deviceShare = cur.deviceShare,
         )
     }
 
@@ -1143,7 +1166,7 @@ class CounterViewModel @Inject constructor(
     }
 
     fun closeHistory() { local.value = local.value.copy(historyOpen = false, viewDoc = null, historyQuery = "") }
-    fun closeViewDoc() { local.value = local.value.copy(viewDoc = null) }
+    fun closeViewDoc() { local.value = local.value.copy(viewDoc = null, viewShare = null) }
 
     /** Rebuild a past sale's slip from the server's stored lines + payments and show it. */
     fun viewHistoryReceipt(h: SaleHistoryDto) {
@@ -1170,7 +1193,11 @@ class CounterViewModel @Inject constructor(
                 pointsEarned = pointsEarned,
                 pointsBalanceAfter = h.customers?.pointsBalance,
             )
-            local.value = local.value.copy(viewDoc = doc)
+            local.value = local.value.copy(
+                viewDoc = doc,
+                viewShare = if (h.number == null || h.docType != "invoice") null
+                else DeviceShareTarget(listOf(h.id), listOf(h.number), mu.carfection.pos.core.money.rupeesToCents(h.totalIncl), shopName(h.legalEntityId), h.customers?.phone.orEmpty()),
+            )
         }
     }
 
@@ -1237,6 +1264,51 @@ class CounterViewModel @Inject constructor(
             )
         }
     }
+
+    // ── Send on WhatsApp from this tablet (tyre centre) ──────────────────────────
+    // The server's WhatsApp send above is Carfectionist's number and stays shut for the tyre
+    // centre. This path never calls it: it downloads the invoice PDF, hands it to the WhatsApp
+    // app installed on the tablet (core/share/WhatsAppShare) and the cashier taps Send there.
+
+    /** The shop's main company name — what the caption leads with, the same on web. */
+    private fun shopName(entityId: String? = null): String {
+        val cs = local.value.companies
+        val c = cs.firstOrNull { it.id == entityId } ?: cs.firstOrNull()
+        return c?.let(::companyName) ?: local.value.bizName
+    }
+
+    /** The finished sale's bills as something to share, with the customer's number to start from. */
+    suspend fun paidShareTarget(): DeviceShareTarget? {
+        val done = local.value.done ?: return null
+        if (done.offlineRef != null) return null // an offline sale has no invoice on the server yet
+        val bills = done.bills.ifEmpty { listOf(mu.carfection.pos.core.data.SaleBill(done.invoiceId, done.number, done.totalCents, null)) }
+        return DeviceShareTarget(bills.map { it.id }, bills.map { it.number }, done.totalCents, shopName(), receiptPhone())
+    }
+
+    /** Download the PDFs and, when they are saved, publish [CounterUiState.shareReady] for the dialog to open. */
+    fun prepareDeviceShare(target: DeviceShareTarget, phone: String) {
+        val s = local.value
+        if (!s.deviceShare || s.shareBusy) return
+        val digits = mu.carfection.pos.core.share.PhoneMU.normalize(phone)
+        if (digits == null) {
+            local.value = s.copy(shareError = "That doesn’t look like a phone number.", shareReady = null)
+            return
+        }
+        local.value = s.copy(shareBusy = true, shareError = null, shareReady = null)
+        viewModelScope.launch {
+            val r = pdfApi.fetch(target.ids, target.numbers)
+            local.value = when (r) {
+                is mu.carfection.pos.core.network.PdfFetch.Ready -> local.value.copy(
+                    shareBusy = false,
+                    shareReady = DeviceShareReady(r.uris, mu.carfection.pos.core.share.shareCaption(target.shopName, target.numbers, target.totalCents), digits),
+                )
+                is mu.carfection.pos.core.network.PdfFetch.Failed -> local.value.copy(shareBusy = false, shareError = r.message)
+            }
+        }
+    }
+
+    /** The dialog closed (or the cashier went round again): forget the saved PDFs and any message. */
+    fun closeDeviceShare() { local.value = local.value.copy(shareBusy = false, shareReady = null, shareError = null) }
 
     /** Reprint the slip shown in the post-sale panel. */
     fun reprint() {
@@ -2609,6 +2681,9 @@ class CounterViewModel @Inject constructor(
             // Shop-wide too: hasWhatsAppFlow only re-emits on a change, so a reset that
             // dropped it would bring the WhatsApp key back at the tyre centre.
             whatsapp = cur.whatsapp,
+            // Shop-wide as well: it only re-emits on a change, so a reset that dropped it would
+            // take "Send on WhatsApp" away after the first sale.
+            deviceShare = cur.deviceShare,
             companies = cur.companies, // shop-wide: which companies it bills under
         )
         refreshTill()

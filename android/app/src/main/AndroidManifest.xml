@@ -19,6 +19,13 @@
          installer. The tablet must also allow "install unknown apps" for this app once. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
+    <!-- "Send on WhatsApp": without these two lines Android 11+ hides the WhatsApp apps from
+         getPackageInfo, so the tablet would report WhatsApp as missing when it is installed. -->
+    <queries>
+        <package android:name="com.whatsapp.w4b" />
+        <package android:name="com.whatsapp" />
+    </queries>
+
     <application
         android:name=".PosApplication"
         android:allowBackup="false"

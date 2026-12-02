@@ -127,6 +127,8 @@ class CatalogRepository @Inject constructor(
 
     /** False for a shop with no WhatsApp (the tyre centre) — see [TenantFeatures]. */
     val hasWhatsAppFlow: Flow<Boolean> = prefs.data.map { TenantFeatures.hasWhatsApp(it[tenantKey]) }
+    /** True for the tyre centre: "Send on WhatsApp" through the app on this tablet (see [TenantFeatures]). */
+    val hasDeviceWhatsAppShareFlow: Flow<Boolean> = prefs.data.map { TenantFeatures.hasDeviceWhatsAppShare(it[tenantKey]) }
     /** False for the tyre centre: no Warranty tab (see [TenantFeatures.hasWarranty]). */
     val hasWarrantyFlow: Flow<Boolean> = prefs.data.map { TenantFeatures.hasWarranty(it[tenantKey]) }
     suspend fun tradingName(): String = prefs.data.first()[nameKey] ?: mu.carfection.pos.ui.theme.Brand.NAME

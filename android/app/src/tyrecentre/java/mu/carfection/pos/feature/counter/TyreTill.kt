@@ -55,6 +55,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -953,9 +954,15 @@ internal fun TyrePaid(s: CounterUiState, vm: CounterViewModel) {
             }
             Spacer(Modifier.height(12.dp))
             var sendOpen by remember { mutableStateOf(false) }
+            // "Send on WhatsApp" from this tablet's own WhatsApp app (never the server send above).
+            var shareTarget by remember { mutableStateOf<DeviceShareTarget?>(null) }
+            val shareScope = androidx.compose.runtime.rememberCoroutineScope()
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FooterKey("Print again", Icons.Outlined.Print, TextPrimary, Modifier.weight(1f), enabled = slips.isNotEmpty()) { vm.reprint() }
                 if (s.whatsapp) FooterKey("WhatsApp", Icons.Outlined.Chat, TextPrimary, Modifier.weight(1f), enabled = result.offlineRef == null && !s.busy) { sendOpen = true }
+                if (s.deviceShare) FooterKey("Send on WhatsApp", Icons.Outlined.Chat, TextPrimary, Modifier.weight(1.4f), enabled = result.offlineRef == null && !s.busy) {
+                    shareScope.launch { shareTarget = vm.paidShareTarget() }
+                }
             }
             Spacer(Modifier.height(10.dp))
             Row(
@@ -971,6 +978,7 @@ internal fun TyrePaid(s: CounterUiState, vm: CounterViewModel) {
                 textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().clickable { vm.backToList() }.padding(top = 12.dp, bottom = 2.dp),
             )
             if (sendOpen && s.whatsapp) SendReceiptsDialog(vm, onClose = { sendOpen = false })
+            shareTarget?.takeIf { s.deviceShare }?.let { DeviceShareDialog(s, vm, it, onClose = { shareTarget = null }) }
         }
         // The slips exactly as they printed — ReceiptPaper is the code that renders the printed slip.
         Column(Modifier.weight(1f).fillMaxHeight()) {

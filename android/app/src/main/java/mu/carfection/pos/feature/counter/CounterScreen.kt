@@ -529,7 +529,13 @@ fun CounterScreen(
             onDismiss = viewModel::closeOverrideDialog, onSubmit = viewModel::submitOverride,
         )
     }
-    s.viewDoc?.let { doc -> ViewReceiptDialog(doc, onPrint = viewModel::printViewDoc, onClose = viewModel::closeViewDoc) }
+    s.viewDoc?.let { doc ->
+        // The tyre centre can also send this past invoice from the tablet's WhatsApp (deviceShare).
+        var sharing by remember(doc) { mutableStateOf(false) }
+        val shareTarget = s.viewShare.takeIf { s.deviceShare }
+        ViewReceiptDialog(doc, onPrint = viewModel::printViewDoc, onClose = viewModel::closeViewDoc, onShare = shareTarget?.let { { sharing = true } })
+        if (sharing && shareTarget != null) DeviceShareDialog(s, viewModel, shareTarget, onClose = { sharing = false })
+    }
     s.notice?.let { Notice(it, onGone = viewModel::clearNotice) }
 }
 
@@ -2128,7 +2134,7 @@ private fun HistoryStatusChip(status: String) {
 }
 
 @Composable
-private fun ViewReceiptDialog(doc: mu.carfection.pos.core.hardware.ReceiptDoc, onPrint: () -> Unit, onClose: () -> Unit) {
+private fun ViewReceiptDialog(doc: mu.carfection.pos.core.hardware.ReceiptDoc, onPrint: () -> Unit, onClose: () -> Unit, onShare: (() -> Unit)? = null) {
     Dialog(onDismissRequest = onClose) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
             ReceiptPaper(doc, Modifier.width(310.dp).heightIn(max = 520.dp).verticalScroll(rememberScrollState()))
@@ -2142,6 +2148,10 @@ private fun ViewReceiptDialog(doc: mu.carfection.pos.core.hardware.ReceiptDoc, o
                     contentAlignment = Alignment.Center,
                 ) { Text("Print again", fontFamily = Barlow, fontWeight = FontWeight.Bold, fontSize = 14.5.sp, color = AccentInk) }
             }
+            if (onShare != null) Box(
+                Modifier.width(310.dp).height(48.dp).background(CardBg, RoundedCornerShape(12.dp)).border(1.dp, Hairline, RoundedCornerShape(12.dp)).clickable(onClick = onShare),
+                contentAlignment = Alignment.Center,
+            ) { Text("Send on WhatsApp", fontFamily = Barlow, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = TextPrimary) }
         }
     }
 }
