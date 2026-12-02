@@ -35,6 +35,28 @@ function footerTemplate(left: string): string {
  *  …"). Diagnostics only: the PDF route echoes it so a slow render can be read from outside. */
 export let lastPdfTiming = "";
 
+/**
+ * A browser for one PDF. Starting one takes 3.5–5 s of a ~10 s render (measured 2026-12-02), so a
+ * browser is kept alive for a minute after each PDF and the next one reconnects to it. Only a
+ * session nobody is connected to is taken; anything odd falls back to starting a fresh one.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function openBrowser(puppeteer: any, binding: unknown): Promise<{ browser: any; reused: boolean }> {
+  try {
+    const sessions: { sessionId: string; connectionId?: string }[] = await puppeteer.sessions(binding);
+    for (const s of sessions.filter((x) => !x.connectionId)) {
+      try {
+        return { browser: await puppeteer.connect(binding, s.sessionId), reused: true };
+      } catch {
+        /* taken by another PDF a moment ago, or gone — try the next */
+      }
+    }
+  } catch {
+    /* listing sessions failed — just start one */
+  }
+  return { browser: await puppeteer.launch(binding, { keep_alive: 60_000 }), reused: false };
+}
+
 export async function htmlToPdf(html: string, paginate?: PaginatedPdf): Promise<ArrayBuffer> {
   // ── Preferred: the Browser Rendering binding (deployed Worker) ──────────────
   let browserBinding: unknown;
@@ -46,9 +68,9 @@ export async function htmlToPdf(html: string, paginate?: PaginatedPdf): Promise<
   if (browserBinding) {
     const puppeteer = (await import("@cloudflare/puppeteer")).default;
     const t0 = Date.now();
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const browser = await puppeteer.launch(browserBinding as any);
+    const { browser, reused } = await openBrowser(puppeteer, browserBinding);
     const t1 = Date.now();
+    let ok = false;
     let t2 = t1;
     let t3 = t1;
     try {
@@ -94,10 +116,15 @@ export async function htmlToPdf(html: string, paginate?: PaginatedPdf): Promise<
       // Copy into a fresh ArrayBuffer (page.pdf's buffer may be Shared on workerd).
       const out = new ArrayBuffer(pdf.byteLength);
       new Uint8Array(out).set(pdf);
+      await page.close().catch(() => {});
+      ok = true;
       return out;
     } finally {
-      await browser.close();
-      lastPdfTiming = `launch;dur=${t1 - t0}, content;dur=${t2 - t1}, print;dur=${t3 - t2}, close;dur=${Date.now() - t3}`;
+      // A good browser is left running (keep_alive) for the next PDF; one that failed is shut,
+      // so a broken session is never handed on.
+      if (ok) await browser.disconnect().catch(() => {});
+      else await browser.close().catch(() => {});
+      lastPdfTiming = `${reused ? "reuse" : "launch"};dur=${t1 - t0}, content;dur=${t2 - t1}, print;dur=${t3 - t2}, close;dur=${Date.now() - t3}`;
     }
   }
 

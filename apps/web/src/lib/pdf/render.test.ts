@@ -10,18 +10,30 @@ const page = {
   setContent,
   evaluate: vi.fn(async () => 1200),
   pdf: vi.fn(async () => new Uint8Array([37, 80, 68, 70])),
+  close: vi.fn(async () => {}),
 };
-const browser = { newPage: vi.fn(async () => page), close: vi.fn(async () => {}) };
+const browser = { newPage: vi.fn(async () => page), close: vi.fn(async () => {}), disconnect: vi.fn(async () => {}) };
+const pp = vi.hoisted(() => ({
+  launch: vi.fn(),
+  connect: vi.fn(),
+  sessions: vi.fn(),
+}));
 
 vi.mock("@opennextjs/cloudflare", () => ({
   getCloudflareContext: () => ({ env: { BROWSER: {} } }),
 }));
-vi.mock("@cloudflare/puppeteer", () => ({ default: { launch: vi.fn(async () => browser) } }));
+vi.mock("@cloudflare/puppeteer", () => ({ default: pp }));
 
 import { htmlToPdf } from "./render";
 
 describe("htmlToPdf over the Browser Run binding", () => {
-  beforeEach(() => setContent.mockClear());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    pp.launch.mockResolvedValue(browser);
+    pp.connect.mockResolvedValue(browser);
+    pp.sessions.mockResolvedValue([]);
+    page.pdf.mockResolvedValue(new Uint8Array([37, 80, 68, 70]));
+  });
 
   it('waits for "load", never "networkidle0"', async () => {
     await htmlToPdf("<p>x</p>");
@@ -34,9 +46,35 @@ describe("htmlToPdf over the Browser Run binding", () => {
     expect(setContent.mock.calls[0][1]).toMatchObject({ waitUntil: "load" });
   });
 
-  it("returns the rendered bytes and closes the browser", async () => {
+  // Starting a browser is 3.5–5 s of a ~10 s PDF (2026-12-02): a good one is kept for the next.
+  it("returns the rendered bytes and leaves the browser running for the next PDF", async () => {
     const out = await htmlToPdf("<p>x</p>");
     expect(new Uint8Array(out)).toEqual(new Uint8Array([37, 80, 68, 70]));
+    expect(pp.launch).toHaveBeenCalledWith(expect.anything(), { keep_alive: 60_000 });
+    expect(page.close).toHaveBeenCalled();
+    expect(browser.disconnect).toHaveBeenCalled();
+    expect(browser.close).not.toHaveBeenCalled();
+  });
+
+  it("reconnects to a browser nobody is using instead of starting one", async () => {
+    pp.sessions.mockResolvedValue([{ sessionId: "busy", connectionId: "c1" }, { sessionId: "free" }]);
+    await htmlToPdf("<p>x</p>");
+    expect(pp.connect).toHaveBeenCalledTimes(1);
+    expect(pp.connect).toHaveBeenCalledWith(expect.anything(), "free");
+    expect(pp.launch).not.toHaveBeenCalled();
+  });
+
+  it("starts a fresh browser when the free one was taken a moment ago", async () => {
+    pp.sessions.mockResolvedValue([{ sessionId: "free" }]);
+    pp.connect.mockRejectedValue(new Error("already connected"));
+    await htmlToPdf("<p>x</p>");
+    expect(pp.launch).toHaveBeenCalledTimes(1);
+  });
+
+  it("shuts a browser whose PDF failed, so a broken one is never handed on", async () => {
+    page.pdf.mockRejectedValue(new Error("Target closed"));
+    await expect(htmlToPdf("<p>x</p>")).rejects.toThrow("Target closed");
     expect(browser.close).toHaveBeenCalled();
+    expect(browser.disconnect).not.toHaveBeenCalled();
   });
 });
