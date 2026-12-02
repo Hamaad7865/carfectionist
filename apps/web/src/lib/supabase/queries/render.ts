@@ -6,6 +6,7 @@ import { muDateTime } from "@/lib/mu-date";
 import { resolveDocAssets } from "@/lib/pdf/assets";
 import { billToAddress } from "@/lib/pdf/fiscal-lock";
 import { parseRichDoc } from "@/lib/rich/schema";
+import { paidSummary, type PaidPaymentRow } from "@/lib/pdf/paid-box";
 import type { DocumentA4Props } from "@/components/pdf/DocumentA4";
 import type { StatementA4Props } from "@/components/pdf/StatementA4";
 import type { ZReportA4Props } from "@/components/pdf/ZReportA4";
@@ -140,6 +141,19 @@ export async function getDocumentProps(id: string, sbOverride?: SupabaseClient<a
     accepted = { name: sig.name ?? null, at: sig.at ? muDateTime(sig.at) : null, signatureUrl };
   }
 
+  // A fully paid invoice prints as the customer's receipt, with how it was paid. Read only
+  // then — a quote, a draft, an open or a voided bill never shows a PAID box.
+  let paid: DocumentA4Props["paid"] = null;
+  if (d.doc_type === "invoice" && d.status === "paid") {
+    const { data: pays } = await sb
+      .from("payments")
+      .select("id, method, amount, change_given, reverses_payment_id, received_at")
+      .eq("document_id", id)
+      .eq("tenant_id", d.tenant_id)
+      .order("received_at");
+    paid = paidSummary((pays ?? []) as PaidPaymentRow[]);
+  }
+
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const grossSubtotalCents = ((lines ?? []) as any[]).reduce((s, l) => s + rupeesToCents(Number(l.line_total_excl)), 0);
   const discountExclCents = grossSubtotalCents - rupeesToCents(Number(d.subtotal_excl));
@@ -234,5 +248,6 @@ export async function getDocumentProps(id: string, sbOverride?: SupabaseClient<a
     sectionConfig: d.template_overrides ?? {},
     customFields: Array.isArray(d.template_overrides?.customFields) ? d.template_overrides.customFields : [],
     accepted,
+    paid,
   };
 }

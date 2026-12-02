@@ -327,3 +327,53 @@ describe("DocumentA4 — one document, several cars", () => {
     });
   });
 });
+
+describe("DocumentA4 — a fully paid invoice prints as the receipt", () => {
+  const paid = {
+    rows: [
+      { method: "Juice", at: "Nov 27, 2026 10:00", amountCents: 5000000, reversal: false },
+      { method: "Cash", at: "Nov 27, 2026 14:51", amountCents: 3878000, reversal: false },
+    ],
+    changeCents: 22000,
+  };
+  const inv = { ...base, docType: "invoice" as const, number: "INV-0042" };
+
+  it("titles itself Receipt, keeps the VAT invoice number, and shows how it was paid", () => {
+    const html = renderToStaticMarkup(<DocumentA4 {...inv} paid={paid} />);
+    expect(html).toContain(">Receipt</h1>");
+    expect(html).toContain("VAT Invoice No #");
+    expect(html).toContain("INV-0042");
+    expect(html).toContain("Receipt For");
+    expect(html).toContain("Paid");
+    expect(html).toContain("Juice");
+    expect(html).toContain("MUR 50,000.00");
+    expect(html).toContain("Change given");
+    expect(html).toContain("Balance due");
+    // The totals a receipt states are the invoice's own.
+    expect(html).toContain("MUR 88,780.00");
+    // Nobody needs the bank account once it is paid.
+    expect(html).not.toContain("Bank Details");
+  });
+
+  it("says Invoice No # (not VAT) for a company that is not VAT-registered", () => {
+    const html = renderToStaticMarkup(<DocumentA4 {...inv} vatRegistered={false} paid={paid} />);
+    expect(html).toContain("Invoice No #");
+    expect(html).not.toContain("VAT Invoice No #");
+  });
+
+  it("stays an Invoice with bank details while unpaid", () => {
+    const html = renderToStaticMarkup(<DocumentA4 {...inv} paid={null} />);
+    expect(html).toContain(">Invoice</h1>");
+    expect(html).toContain("Bank Details");
+    expect(html).not.toContain("Balance due");
+  });
+
+  it("never reads as paid when voided, nor on a quote", () => {
+    const voided = renderToStaticMarkup(<DocumentA4 {...inv} voided paid={paid} />);
+    expect(voided).toContain(">Invoice</h1>");
+    expect(voided).not.toContain("Balance due");
+    const quote = renderToStaticMarkup(<DocumentA4 {...base} paid={paid} />);
+    expect(quote).toContain(">Quotation</h1>");
+    expect(quote).not.toContain("Balance due");
+  });
+});

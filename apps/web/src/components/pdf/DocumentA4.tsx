@@ -4,6 +4,7 @@ import { orderByCar } from "@/lib/car-groups";
 import { effectiveSections, type DocType, type SectionFlags } from "@/lib/pdf/fiscal-lock";
 import { RichContent } from "@/lib/rich/render";
 import type { RichDoc } from "@/lib/rich/types";
+import type { PaidSummary } from "@/lib/pdf/paid-box";
 
 /**
  * The Diamondbrite A4 document — one template for quotes and invoices. Pure and
@@ -73,6 +74,9 @@ export interface DocumentA4Props {
    *  primary defence; this is the backstop — even a PDF that slips out some other
    *  way (an old email link, a manual re-send) can never read as a live payable. */
   voided?: boolean;
+  /** Set only on a fully paid invoice: the page calls itself a "Receipt" (same number, lines
+   *  and totals) and shows how it was paid where the bank details would be. */
+  paid?: PaidSummary | null;
 }
 
 // No built-in artwork. The Diamondbrite banners and logo used to be the fallback for
@@ -89,6 +93,8 @@ const BOX_BG = "#ededf0";    // filled party / bank boxes
 const ZEBRA = "#f5f6f7";     // even table row
 const HAIR = "#e7eaed";
 const RULE = "#c9ced3";
+const PAID_GREEN = "#2e7d32";
+const PAID_RULE = "#c8e0c9";
 
 // Money on the document is MUR-prefixed (the reference uses "MUR", the app UI uses "Rs").
 function group(rupees: number): string {
@@ -204,6 +210,10 @@ const s = {
   bankLabel: { fontWeight: 700, color: INK, width: "120px", flexShrink: 0 } as CSSProperties,
   bankValue: { color: LINE_LABEL } as CSSProperties,
 
+  paidBox: { marginTop: "18px", border: `1.5px solid ${PAID_GREEN}`, borderRadius: "6px", padding: "12px 15px", maxWidth: "400px" } as CSSProperties,
+  paidHeading: { fontSize: "14px", fontWeight: 700, color: PAID_GREEN, letterSpacing: "0.12em", textTransform: "uppercase", marginBottom: "8px" } as CSSProperties,
+  paidRow: { display: "flex", gap: "12px", alignItems: "baseline", marginTop: "3px", fontSize: "10px" } as CSSProperties,
+
   section: { marginTop: "18px" } as CSSProperties,
   sectionLabel: { color: "#565f68", fontSize: "12.5px", marginBottom: "5px" } as CSSProperties,
 
@@ -244,8 +254,13 @@ export function DocumentA4(props: DocumentA4Props) {
   // list would be headed twice, each time claiming its whole subtotal. See orderByCar.
   const lines = orderByCar(props.lines, carKey);
   const sections = effectiveSections(props.sectionConfig ?? {}, docType);
-  const title = docType === "quote" ? "Quotation" : docType === "credit_note" ? "Credit Note" : "Invoice";
-  const noun = title; // "Quotation From" / "Invoice For" etc.
+  // A paid invoice is the customer's receipt. Never on a voided one: VOID must not read as paid.
+  const paid = docType === "invoice" && !props.voided && props.paid ? props.paid : null;
+  const title = paid ? "Receipt" : docType === "quote" ? "Quotation" : docType === "credit_note" ? "Credit Note" : "Invoice";
+  const noun = title; // "Quotation From" / "Invoice For" / "Receipt For" etc.
+  // The receipt still names the fiscal document it is: its number is the invoice number.
+  const numberLabel = paid ? (props.vatRegistered === false ? "Invoice No #" : "VAT Invoice No #") : `${noun} No #`;
+  const dateLabel = paid ? "Date" : `${noun} Date`;
   const terms = props.terms ?? [];
 
   // The cars this document covers, in the order their charges appear, each with its own
@@ -289,8 +304,8 @@ export function DocumentA4(props: DocumentA4Props) {
 
         {/* meta rows */}
         <div style={s.meta}>
-          <div style={s.metaRow}><span style={s.metaLabel}>{noun} No #</span><span style={s.metaValue}>{number ?? "DRAFT"}</span></div>
-          <div style={s.metaRow}><span style={s.metaLabel}>{noun} Date</span><span style={s.metaValue}>{formatDate(issueDate)}</span></div>
+          <div style={s.metaRow}><span style={s.metaLabel}>{numberLabel}</span><span style={s.metaValue}>{number ?? "DRAFT"}</span></div>
+          <div style={s.metaRow}><span style={s.metaLabel}>{dateLabel}</span><span style={s.metaValue}>{formatDate(issueDate)}</span></div>
           <div style={s.metaRow}><span style={s.metaLabel}>Created By</span><span style={s.metaValue}>{createdBy}</span></div>
           {(props.customFields ?? []).filter((f) => f.label.trim() !== "").map((f, i) => (
             <div key={i} style={s.metaRow}><span style={s.metaLabel}>{f.label}</span><span style={s.metaValue}>{f.value || "—"}</span></div>
@@ -409,8 +424,34 @@ export function DocumentA4(props: DocumentA4Props) {
           </div>
         </div>
 
-        {/* Bank details */}
-        {sections.bankDetails && props.bank && (
+        {/* Paid: how the money came in, where the bank details would be. */}
+        {paid && (
+          <div style={s.paidBox}>
+            <div style={s.paidHeading}>Paid</div>
+            {paid.rows.map((r, i) => (
+              <div key={i} style={s.paidRow}>
+                <span style={{ fontWeight: 700, color: r.reversal ? MUTED : INK, width: "120px", flexShrink: 0 }}>{r.method}</span>
+                <span style={{ color: LINE_LABEL, flex: 1 }}>{r.at ?? ""}</span>
+                <span style={{ fontVariantNumeric: "tabular-nums", color: r.reversal ? MUTED : INK }}>
+                  {r.amountCents < 0 ? `−${mur(-r.amountCents)}` : mur(r.amountCents)}
+                </span>
+              </div>
+            ))}
+            {paid.changeCents > 0 && (
+              <div style={s.paidRow}>
+                <span style={{ color: LINE_LABEL, flex: 1 }}>Change given</span>
+                <span style={{ fontVariantNumeric: "tabular-nums", color: LINE_LABEL }}>{mur(paid.changeCents)}</span>
+              </div>
+            )}
+            <div style={{ ...s.paidRow, borderTop: `1px solid ${PAID_RULE}`, marginTop: "6px", paddingTop: "6px", fontWeight: 700 }}>
+              <span style={{ flex: 1 }}>Balance due</span>
+              <span style={{ fontVariantNumeric: "tabular-nums" }}>{mur(0)}</span>
+            </div>
+          </div>
+        )}
+
+        {/* Bank details — only for someone who still has to pay */}
+        {!paid && sections.bankDetails && props.bank && (
           <div style={s.bankBox}>
             <div style={s.boxHeading}>Bank Details</div>
             <div style={s.bankRow}><span style={s.bankLabel}>Account Name</span><span style={s.bankValue}>{props.bank.accountName}</span></div>
