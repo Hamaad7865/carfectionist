@@ -2,6 +2,7 @@ import Link from "next/link";
 import { Receipt } from "lucide-react";
 import { formatMUR } from "@/lib/money";
 import { btn } from "@/components/ui/button";
+import { ReceiptPeek } from "@/features/documents/ReceiptPeek";
 import { platesLabel, qtyLabel, servicesLabel, type SalesJournal, type JournalInvoiceRef, type ServiceDone } from "@/lib/supabase/queries/sales-journal";
 import { rangeLabel, shortRangeLabel, type Range } from "./periods";
 
@@ -530,7 +531,7 @@ function BillRow({ r, query, cmp }: { r: JournalInvoiceRef; query: string; cmp: 
   const [first] = r.services;
 
   const row = (
-    <div className={`${BILL_ROW} text-[13px] hover:bg-band/50`} style={billGrid(cmp)}>
+    <div data-peek-row className={`${BILL_ROW} text-[13px] hover:bg-band/50`} style={billGrid(cmp)}>
       <span className="select-none text-[9px] text-faint">
         {opens && <span className="inline-block transition-transform group-open/bill:rotate-90">▶</span>}
       </span>
@@ -587,16 +588,17 @@ function BillRow({ r, query, cmp }: { r: JournalInvoiceRef; query: string; cmp: 
         )}
       </span>
 
-      {/* The paper the customer got: opens as a modal over this screen. */}
+      {/* The paper the customer got: hover peeks it, click opens it as a modal over this screen. */}
       <span>
-        <Link
+        <ReceiptPeek
+          docId={r.id}
           href={`/sales-journal?${query}&receipt=${encodeURIComponent(r.id)}`}
           scroll={false}
-          title="View receipt"
+          label={r.number ?? "Receipt"}
           className={btn("subtle", "sm", "h-7 px-2 text-[11.5px]")}
         >
           <Receipt size={13} /> Receipt
-        </Link>
+        </ReceiptPeek>
       </span>
 
       <span className="num text-right font-semibold text-ink">{money(r.cents)}</span>

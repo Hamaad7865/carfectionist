@@ -70,6 +70,7 @@ export function ReceiptPeek({
   label,
   title,
   className,
+  scroll,
   children,
 }: {
   docId: string;
@@ -78,6 +79,8 @@ export function ReceiptPeek({
   label: string;
   title?: string;
   className?: string;
+  /** Passed to the Link — false keeps the page where it is (e.g. a ?receipt= modal). */
+  scroll?: boolean;
   children: ReactNode;
 }) {
   const [me] = useState(() => Symbol("peek"));
@@ -199,6 +202,18 @@ export function ReceiptPeek({
     };
   }, [me]);
 
+  // Rows rendered on the server can't warm the slip themselves: mark the row
+  // `data-peek-row` and the slip starts loading as soon as the pointer enters it.
+  useEffect(() => {
+    const row = anchorRef.current?.closest<HTMLElement>("[data-peek-row]");
+    if (!row) return;
+    const warm = (e: PointerEvent) => {
+      if (e.pointerType === "mouse") void warmReceipt(docId);
+    };
+    row.addEventListener("pointerenter", warm);
+    return () => row.removeEventListener("pointerenter", warm);
+  }, [docId]);
+
   const cancelPress = () => {
     clearTimeout(timers.current.press);
     pressAt.current = null;
@@ -211,6 +226,7 @@ export function ReceiptPeek({
       <Link
         ref={anchorRef}
         href={href}
+        scroll={scroll}
         title={title}
         className={className}
         style={anchorStyle}
@@ -297,6 +313,7 @@ export function ReceiptPeek({
             >
               <Link
                 href={href}
+                scroll={scroll}
                 tabIndex={-1}
                 onClick={dismiss}
                 className="block min-h-0 flex-1 overflow-y-auto overscroll-contain rounded-[3px] [scrollbar-width:thin]"
