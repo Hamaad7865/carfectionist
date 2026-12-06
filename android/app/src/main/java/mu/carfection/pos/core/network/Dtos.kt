@@ -250,6 +250,7 @@ data class QuoteRowDto(
     @SerialName("discount_kind") val discountKind: String? = null, // order-level: percent | amount | null
     @SerialName("discount_value") val discountValue: FlexDouble = 0.0, // % 0..100, or Rs (VAT-inclusive)
     @SerialName("discount_reason") val discountReason: String? = null,
+    @SerialName("template_overrides") val templateOverrides: kotlinx.serialization.json.JsonElement? = null,
     // Flow strip: did this quote start at reception, and has the client signed?
     val intake: kotlinx.serialization.json.JsonElement? = null,
     @SerialName("accepted_signature") val acceptedSignature: kotlinx.serialization.json.JsonElement? = null,

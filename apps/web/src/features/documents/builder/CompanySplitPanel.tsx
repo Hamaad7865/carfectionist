@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { X } from "lucide-react";
+import { KeyRound, X } from "lucide-react";
 import { formatMUR, parseMoneyInput } from "@/lib/money";
 import { combinedTotalCents, type CompanyDiscount, type CompanyPart } from "@/lib/documents/company-split";
 import { entityVars, ENTITY } from "@/lib/tyrecentre/entity-colours";
@@ -14,8 +14,15 @@ export interface SplitLine {
   vatRatePct: number;
 }
 
+export function companySeriesPrefix(company: BuilderCompany, docType: "quote" | "invoice"): string {
+  return docType === "invoice" ? company.invoicePrefix ?? company.quotePrefix : company.quotePrefix;
+}
+
 /** One company's quote of a split, as the panel draws it. */
-export type SplitPart = CompanyPart<SplitLine, BuilderCompany> & { blockReason: string | null };
+export type SplitPart = CompanyPart<SplitLine, BuilderCompany> & {
+  blockReason: string | null;
+  approvalCents: number | null;
+};
 
 /** Small company chip — the line's company, coloured by its place in the shop's company order. */
 export function CompanyChip({ name, index }: { name: string; index: number }) {
@@ -41,11 +48,13 @@ export function CompanySplitPanel({
   docType,
   readOnly,
   onDiscount,
+  onAskOwner,
 }: {
   parts: SplitPart[];
   docType: "quote" | "invoice";
   readOnly: boolean;
   onDiscount: (companyId: string, d: CompanyDiscount | null) => void;
+  onAskOwner?: (companyId: string) => void;
 }) {
   const noun = docType === "quote" ? "quotes" : "invoices";
   const one = docType === "quote" ? "quote" : "invoice";
@@ -63,7 +72,14 @@ export function CompanySplitPanel({
       {/* Side by side once the column is wide enough (preview hidden); stacked beside the A4. */}
       <div className="grid gap-3.5 @[620px]:grid-cols-2">
         {parts.map((p) => (
-          <CompanyCard key={p.company.id} part={p} one={one} readOnly={readOnly} onDiscount={onDiscount} />
+          <CompanyCard
+            key={p.company.id}
+            part={p}
+            one={one}
+            readOnly={readOnly}
+            onDiscount={onDiscount}
+            onAskOwner={onAskOwner}
+          />
         ))}
       </div>
 
@@ -91,11 +107,13 @@ function CompanyCard({
   one,
   readOnly,
   onDiscount,
+  onAskOwner,
 }: {
   part: SplitPart;
   one: string;
   readOnly: boolean;
   onDiscount: (companyId: string, d: CompanyDiscount | null) => void;
+  onAskOwner?: (companyId: string) => void;
 }) {
   const { company, totals } = part;
   const [open, setOpen] = useState(part.discount != null);
@@ -107,6 +125,7 @@ function CompanyCard({
     company.business.brn ? `BRN ${company.business.brn}` : null,
     company.vatRegistered ? (company.business.vatNo ? `VAT ${company.business.vatNo}` : "VAT registered") : "not VAT registered",
   ].filter(Boolean).join(" · ");
+  const prefix = companySeriesPrefix(part.company, one === "invoice" ? "invoice" : "quote");
 
   return (
     <article style={entityVars(part.index)} className={`flex min-w-0 flex-col gap-3 rounded-[16px] border p-4 ${ENTITY.tint} ${ENTITY.border}`}>
@@ -122,7 +141,7 @@ function CompanyCard({
           title={`Numbered in ${company.name}'s own series when issued`}
           className={`inline-flex h-6 items-center whitespace-nowrap rounded-full border px-2.5 font-mono text-[11px] font-semibold ${ENTITY.dash} ${ENTITY.ink}`}
         >
-          {company.quotePrefix ? `${company.quotePrefix}…` : "New"}
+          {prefix ? `${prefix}…` : "New"}
         </span>
       </div>
 
@@ -155,6 +174,15 @@ function CompanyCard({
         </button>
       ))}
       {part.blockReason && <span className="text-[11.5px] font-semibold text-rose">{part.blockReason}</span>}
+      {!readOnly && part.approvalCents != null && onAskOwner && (
+        <button
+          type="button"
+          onClick={() => onAskOwner(company.id)}
+          className="flex h-9 items-center justify-center gap-1.5 rounded-[10px] border border-line-2 bg-card text-[12px] font-semibold text-link hover:border-brand"
+        >
+          <KeyRound size={14} /> Ask the owner
+        </button>
+      )}
 
       <div className={`flex flex-col gap-1.5 border-t border-dashed pt-2.5 ${ENTITY.dash}`}>
         <Row label="Subtotal" value={formatMUR(totals.grossSubtotalCents)} />

@@ -1,4 +1,6 @@
 import { getBuilderContext } from "@/lib/supabase/queries/builder";
+import { getBrand } from "@/lib/brand-server";
+import { newDocumentType } from "@/lib/documents/new-document-type";
 import { DocumentBuilder } from "@/features/documents/builder/DocumentBuilder";
 import type { BuilderState } from "@/features/documents/builder/state";
 
@@ -7,9 +9,8 @@ export default async function NewDocumentPage({
 }: {
   searchParams: Promise<{ type?: string }>;
 }) {
-  const { type } = await searchParams;
-  const ctx = await getBuilderContext();
-  const docType = type === "invoice" ? "invoice" : "quote";
+  const [{ type }, ctx, brand] = await Promise.all([searchParams, getBuilderContext(), getBrand()]);
+  const docType = newDocumentType(brand.key === "tyrecentre" || ctx.companies.length > 1, type);
 
   const initial: BuilderState = {
     docId: null,
@@ -22,9 +23,11 @@ export default async function NewDocumentPage({
     revision: 0,
     lines: [],
     cars: [],
-    activeCarId: null,    docDiscountKind: null,
+    activeCarId: null,
+    docDiscountKind: null,
     docDiscountValue: 0,
     docDiscountReason: "",
+    keepQuoteTogether: false,
     sectionConfig: ctx.templateConfig,
     customFields: [],
     comment: "",

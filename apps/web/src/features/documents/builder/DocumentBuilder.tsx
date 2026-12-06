@@ -35,9 +35,10 @@ import { billToAddress } from "@/lib/pdf/fiscal-lock";
 import { muToday } from "@/lib/mu-date";
 import { NewCustomerButton } from "./NewCustomerButton";
 import { OwnerOverrideDialog } from "@/features/documents/OwnerOverrideDialog";
+import { checkoutBillIdAction } from "@/features/tyrecentre/sale-actions";
 import { saveVehicleAction, saveCustomerAddressAction } from "@/features/contacts/actions";
 import { btn } from "@/components/ui/button";
-import { splitByCompany, lineCompanyId, orderCompanies } from "@/lib/documents/company-split";
+import { splitByCompany, lineCompanyId, orderCompanies, KEEP_QUOTE_TOGETHER_KEY } from "@/lib/documents/company-split";
 import { CompanySplitPanel, CompanyChip, type SplitPart } from "./CompanySplitPanel";
 
 // UUID keys so the builder's line keys can never collide with those minted
@@ -75,7 +76,7 @@ function CarSectionHead({ plate, label, subtotal, hint }: { plate: string | null
 // Signature of the editable content — used to detect edits made WHILE a save is
 // in flight, so saveOk doesn't clear dirty and silently drop them.
 const editSig = (st: BuilderState) =>
-  JSON.stringify({ l: st.lines, c: st.customerId, d: st.docType, sc: st.sectionConfig, cf: st.customFields, cm: st.comment, dk: st.docDiscountKind, dv: st.docDiscountValue, dr: st.docDiscountReason, cd: st.companyDiscounts });
+  JSON.stringify({ l: st.lines, c: st.customerId, d: st.docType, sc: st.sectionConfig, cf: st.customFields, cm: st.comment, dk: st.docDiscountKind, dv: st.docDiscountValue, dr: st.docDiscountReason, cd: st.companyDiscounts, kt: st.keepQuoteTogether });
 
 /**
  * A money text field that keeps a local editing buffer so a transient "1500."
@@ -180,9 +181,10 @@ export function DocumentBuilder({
   // every document (see sales/new and sales/[id]/edit), so navigating to a
   // different document starts this at null again with no extra plumbing.
   const [approvedMaxCents, setApprovedMaxCents] = useState<number | null>(null);
+  const [approvedByCompany, setApprovedByCompany] = useState<Record<string, number>>({});
   // A split draft: which company's quote the A4 preview shows (null = the first).
   const [previewCo, setPreviewCo] = useState<string | null>(null);
-  const [overrideDialogDocId, setOverrideDialogDocId] = useState<string | null>(null);
+  const [overrideFor, setOverrideFor] = useState<{ companyId: string | null; documentId: string; requestedCents: number } | null>(null);
   const [askOwnerBusy, setAskOwnerBusy] = useState(false);
   const paneRef = useRef<HTMLDivElement>(null);
   const stateRef = useRef(state);
@@ -335,7 +337,21 @@ export function DocumentBuilder({
       const spanning = multiCompany && s.status === "draft" && new Set(s.lines.map((l) => companyOf(l))).size > 1;
       const companyDiscounts = s.companyDiscounts && Object.keys(s.companyDiscounts).length > 0 ? { companyDiscounts: s.companyDiscounts } : {};
       const payload: SaveDraftInput = {
-        doc: { id: serverRef.current.docId, docType: s.docType, customerId: s.customerId, templateOverrides: { ...s.sectionConfig, customFields: s.customFields, ...companyDiscounts } as Record<string, unknown>, comment: s.comment, discountKind: spanning ? null : s.docDiscountKind, discountValue: spanning ? 0 : s.docDiscountValue, discountReason: s.docDiscountReason },
+        doc: {
+          id: serverRef.current.docId,
+          docType: s.docType,
+          customerId: s.customerId,
+          templateOverrides: {
+            ...s.sectionConfig,
+            customFields: s.customFields,
+            ...companyDiscounts,
+            ...(s.docType === "quote" && s.keepQuoteTogether ? { [KEEP_QUOTE_TOGETHER_KEY]: true } : {}),
+          } as Record<string, unknown>,
+          comment: s.comment,
+          discountKind: spanning ? null : s.docDiscountKind,
+          discountValue: spanning ? 0 : s.docDiscountValue,
+          discountReason: s.docDiscountReason,
+        },
         lines: toSaveDraftLines(s.lines),
         expectedRev: serverRef.current.docId ? serverRef.current.revision : null,
       };
@@ -358,7 +374,7 @@ export function DocumentBuilder({
     if ((state.status !== "draft" && !state.amending) || !state.dirty) return;
     const t = setTimeout(() => void doSave(), 1200);
     return () => clearTimeout(t);
-  }, [state.dirty, state.lines, state.customerId, state.docType, state.sectionConfig, state.customFields, state.comment, state.status, state.amending, state.docDiscountKind, state.docDiscountValue, state.docDiscountReason, state.companyDiscounts, doSave]);
+  }, [state.dirty, state.lines, state.customerId, state.docType, state.sectionConfig, state.customFields, state.comment, state.status, state.amending, state.docDiscountKind, state.docDiscountValue, state.docDiscountReason, state.companyDiscounts, state.keepQuoteTogether, doSave]);
 
   async function onIssue() {
     const s = stateRef.current;
@@ -405,11 +421,25 @@ export function DocumentBuilder({
   // this can't race an in-flight autosave or hand the dialog a stale id. An
   // amend already has its id, and its save may be exactly what the allowance
   // refuses — so it opens straight on the id instead of saving first.
-  async function askOwner() {
+  async function askOwner(companyId?: string) {
     setAskOwnerBusy(true);
-    const id = stateRef.current.docId ?? await doSave();
-    setAskOwnerBusy(false);
-    if (id) setOverrideDialogDocId(id);
+    try {
+      const id = stateRef.current.docId ?? await doSave();
+      if (!id) return;
+      if (!companyId) {
+        setOverrideFor({ companyId: null, documentId: id, requestedCents: allowance.actualCents });
+        return;
+      }
+      const at = parts.findIndex((p) => p.company.id === companyId);
+      const part = parts[at];
+      if (!part || part.approvalCents == null) return;
+      const billId = await checkoutBillIdAction(id, companyId, at === 0);
+      setOverrideFor({ companyId, documentId: billId, requestedCents: part.approvalCents });
+    } catch (e) {
+      dispatch({ type: "saveError", error: (e as Error).message });
+    } finally {
+      setAskOwnerBusy(false);
+    }
   }
 
   // One assembly, shared by the totals and the discount-allowance math below — a line's
@@ -430,7 +460,7 @@ export function DocumentBuilder({
   // The quotes this draft becomes, one per company (a two-company shop only). Each carries its
   // own discount; the database re-checks every allowance when issue_checkout issues them.
   const isDraft = state.status === "draft";
-  const parts: SplitPart[] = useMemo(() => !multiCompany || !isDraft ? [] : splitByCompany(
+  const plannedParts: SplitPart[] = useMemo(() => !multiCompany || !isDraft ? [] : splitByCompany(
         state.lines.map((l) => ({
           key: l.key, title: l.title, productId: l.productId,
           qty: l.qty, unitCents: l.unitCents, discountPct: l.discountPct, discountKind: l.discountKind,
@@ -439,17 +469,19 @@ export function DocumentBuilder({
         (l) => companyOf(l),
         ctx.companies,
         state.companyDiscounts ?? {},
-      ).map((p, i) => {
+      ).map((p) => {
         const priced = p.company.vatRegistered ? p.lines : p.lines.map((l) => ({ ...l, vatRatePct: 0 }));
-        // An owner's approval is pinned to this draft's id, which the first company's quote keeps.
-        const a = computeAllowance(priced, p.discount, i === 0 ? approvedMaxCents : null, ctx.posRules.carwashPct);
+        const approved = approvedByCompany[p.company.id] ?? null;
+        const a = computeAllowance(priced, p.discount, approved, ctx.posRules.carwashPct);
         const blockReason = a.overCeiling
           ? `Over the ${formatMUR(a.ceilingCents)} allowed on ${p.company.name}'s ${state.docType} — ask the owner.`
           : a.reasonRequired && !p.discount?.reason?.trim()
             ? `Add a reason for ${p.company.name}'s discount.`
             : null;
-        return { ...p, blockReason };
-      }), [multiCompany, isDraft, state.lines, state.companyDiscounts, state.docType, companyOf, ctx.companies, ctx.posRules.carwashPct, approvedMaxCents]);
+        return { ...p, blockReason, approvalCents: a.overCeiling ? a.actualCents : null };
+      }), [multiCompany, isDraft, state.lines, state.companyDiscounts, state.docType, companyOf, ctx.companies, ctx.posRules.carwashPct, approvedByCompany]);
+  const mixedQuoteTogether = state.docType === "quote" && state.keepQuoteTogether === true && plannedParts.length > 1;
+  const parts = mixedQuoteTogether ? [] : plannedParts;
   const spanning = parts.length > 1;
   // A split visit's bill that lost the other company's lines is one company again, but its stored
   // discount still stands — the issue applies it (discountsForIssue), so it is shown and edited as
@@ -457,7 +489,7 @@ export function DocumentBuilder({
   const soleStored = parts.length === 1 && parts[0].discount != null && !(state.docDiscountKind && state.docDiscountValue > 0);
   const perCompany = spanning || soleStored;
   // The whole-document discount pauses while the draft spans companies (each quote has its own).
-  const docDiscount = !perCompany && state.docDiscountKind ? { kind: state.docDiscountKind, value: state.docDiscountValue } : null;
+  const docDiscount = !perCompany && !mixedQuoteTogether && state.docDiscountKind ? { kind: state.docDiscountKind, value: state.docDiscountValue } : null;
   const totals = computeTotals(lineInputs, docDiscount);
   // The database is the authority (app.assert_discount_allowed, raised from inside
   // issue_document) — this mirrors it so the builder can clamp an input and explain
@@ -465,7 +497,9 @@ export function DocumentBuilder({
   // approvedMaxCents comes from the "Ask the owner" dialog below: an owner's PIN,
   // checked server-side, raises the ceiling for this document only — see askOwner().
   const allowance = computeAllowance(lineInputs, docDiscount, approvedMaxCents, ctx.posRules.carwashPct);
-  const discountBlockReason = perCompany
+  const discountBlockReason = mixedQuoteTogether && state.docDiscountKind && state.docDiscountValue > 0
+    ? "One quote covering both companies can't carry a bill discount."
+    : perCompany
     ? parts.find((p) => p.blockReason)?.blockReason ?? null
     : allowance.overCeiling
     ? `This discount is over the ${formatMUR(allowance.ceilingCents)} allowed on this ${state.docType} — ask the owner.`
@@ -491,7 +525,9 @@ export function DocumentBuilder({
           lines: state.lines.filter((l) => companyOf(l) === co.id).map((l) => (co.vatRegistered ? l : { ...l, vatRatePct: 0 })),
           ...(perCompany ? { docDiscountKind: cd?.kind ?? null, docDiscountValue: cd?.value ?? 0 } : {}),
         }
-      : state;
+      : mixedQuoteTogether
+        ? { ...state, lines: state.lines.map((l) => (vatFreeLine(l) ? { ...l, vatRatePct: 0 } : l)) }
+        : state;
     const base = toDocumentProps(shown, co ? co.business : ctx.business, {
       createdBy: ctx.createdBy,
       customerName: customer?.name ?? "",
@@ -508,7 +544,7 @@ export function DocumentBuilder({
     const props = co ? { ...base, vatRegistered: co.vatRegistered } : base;
     return renderToStaticMarkup(<DocumentA4 {...props} />);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [state, ctx, customer, billAddress, readOnly, previewCompanyId, perCompany, companyOf, companyById]);
+  }, [state, ctx, customer, billAddress, readOnly, previewCompanyId, perCompany, companyOf, companyById, mixedQuoteTogether]);
 
   const previewHtml = useMemo(
     () =>
@@ -679,9 +715,9 @@ export function DocumentBuilder({
             out of it — an owner's PIN, checked server-side, without signing the
             cashier out or anyone becoming an owner. Also clears the quote-send
             block above, since both read the same discountBlockReason. */}
-        {!readOnly && allowance.overCeiling && (
+        {!readOnly && !perCompany && allowance.overCeiling && (
           <button
-            onClick={askOwner}
+            onClick={() => void askOwner()}
             disabled={askOwnerBusy}
             title="An owner's PIN can approve this discount for this document"
             className="flex h-[38px] items-center gap-1.5 rounded-[10px] border border-line-2 bg-card px-3 text-[12.5px] font-semibold text-link hover:border-brand disabled:opacity-60"
@@ -1468,6 +1504,15 @@ export function DocumentBuilder({
             </div>
           )}
 
+          {mixedQuoteTogether && (
+            <div className="flex gap-2.5 rounded-[12px] border border-[rgba(43,140,255,0.22)] bg-[rgba(43,140,255,0.08)] px-3.5 py-3">
+              <span aria-hidden="true" className="grid size-5 flex-none place-items-center rounded-full border-[1.5px] border-link text-[12px] font-extrabold text-link">i</span>
+              <span className="text-[12.5px] leading-[1.5] text-body">
+                This visit stays on <b className="text-ink-strong">one quotation</b>, numbered by the main company. A later invoice still becomes one bill per company.
+              </span>
+            </div>
+          )}
+
           {perCompany && (
             <>
               {spanning && <div className="flex gap-2.5 rounded-[12px] border border-[rgba(43,140,255,0.22)] bg-[rgba(43,140,255,0.08)] px-3.5 py-3">
@@ -1483,6 +1528,7 @@ export function DocumentBuilder({
                 docType={state.docType}
                 readOnly={readOnly}
                 onDiscount={(companyId, discount) => dispatch({ type: "setCompanyDiscount", companyId, discount })}
+                onAskOwner={(companyId) => void askOwner(companyId)}
               />
             </>
           )}
@@ -1490,7 +1536,7 @@ export function DocumentBuilder({
           {/* totals */}
           {!perCompany && (
           <div className="ml-auto w-64 border-t border-line pt-4 text-[13px]">
-            {!readOnly && (
+            {!readOnly && !mixedQuoteTogether && (
               <div className="mb-2 flex items-center gap-2">
                 <span className="flex-1 text-muted">Discount (whole {state.docType})</span>
                 <div className="flex items-center rounded-[8px] border border-line-2 bg-sub" title="Order discount (% or Rs off the total)">
@@ -1603,13 +1649,20 @@ export function DocumentBuilder({
         )}
       </div>
 
-      {overrideDialogDocId && (
+      {overrideFor && (
         <OwnerOverrideDialog
-          documentId={overrideDialogDocId}
+          documentId={overrideFor.documentId}
           docType={state.docType}
-          requestedCents={allowance.actualCents}
-          onClose={() => setOverrideDialogDocId(null)}
-          onApproved={(cents) => { setApprovedMaxCents(cents); setOverrideDialogDocId(null); }}
+          requestedCents={overrideFor.requestedCents}
+          onClose={() => setOverrideFor(null)}
+          onApproved={(cents) => {
+            if (overrideFor.companyId) {
+              setApprovedByCompany((m) => ({ ...m, [overrideFor.companyId!]: cents }));
+            } else {
+              setApprovedMaxCents(cents);
+            }
+            setOverrideFor(null);
+          }}
         />
       )}
     </div>

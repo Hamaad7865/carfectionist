@@ -1,13 +1,14 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import * as rpc from "@/lib/supabase/rpc";
-import { discountsForIssue, readCompanyDiscounts } from "@/lib/documents/company-split";
+import { discountsForIssue, keepsQuoteTogether, readCompanyDiscounts } from "@/lib/documents/company-split";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Client = SupabaseClient<any>;
 
 /** How many issuing companies this shop runs (RLS: the caller's own shop). */
 export async function activeCompanyCount(sb: Client): Promise<number> {
-  const { count } = await sb.from("legal_entities").select("id", { count: "exact", head: true }).eq("is_active", true);
+  const { count, error } = await sb.from("legal_entities").select("id", { count: "exact", head: true }).eq("is_active", true);
+  if (error) throw new Error(error.message);
   return count ?? 0;
 }
 
@@ -40,10 +41,26 @@ export async function issueAcrossCompanies(sb: Client, documentId: string, o: Is
     return [{ ...row, legal_entity_id: (row as any).legal_entity_id ?? null, checkout_group_id: (row as any).checkout_group_id ?? null }];
   }
 
+  const { data: doc, error: docError } = await sb
+    .from("documents")
+    .select("status, doc_type, template_overrides, checkout_group_id, discount_kind, discount_value")
+    .eq("id", documentId)
+    .maybeSingle();
+  if (docError) throw new Error(docError.message);
+  const combinedQuote =
+    (doc as any)?.doc_type === "quote" && keepsQuoteTogether((doc as any)?.template_overrides);
+  if (combinedQuote && Object.keys(readCompanyDiscounts((doc as any)?.template_overrides)).length > 0) {
+    throw new Error("A single quote covering both companies can't carry per-company discounts.");
+  }
+
+  if (combinedQuote) {
+    const row = await rpc.issueDocument(sb as any, documentId, stock, key, session);
+    return [{ ...row, legal_entity_id: (row as any).legal_entity_id ?? null, checkout_group_id: (row as any).checkout_group_id ?? null }];
+  }
+
   // Each company still on the draft takes its own stored discount (discountsForIssue says when);
   // an entry for a company whose lines have since gone is ignored.
   let discounts: rpc.CheckoutDiscount[] | null = null;
-  const { data: doc } = await sb.from("documents").select("status, doc_type, template_overrides, checkout_group_id, discount_kind, discount_value").eq("id", documentId).maybeSingle();
   // Already split and issued — by a send whose delivery then failed, or on another device. Only
   // a draft can be split, so issue_checkout would refuse ("only a draft can be split by company
   // (this one is issued)"): hand back what was issued instead, as a replay would.

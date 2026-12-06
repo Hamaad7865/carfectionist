@@ -22,6 +22,11 @@ import mu.carfection.pos.core.money.rupeesToCents
 
 /** template_overrides' key for the per-company discounts (web: COMPANY_DISCOUNTS_KEY). */
 const val COMPANY_DISCOUNTS_KEY = "companyDiscounts"
+/** A mixed-company "One quote" draft must not be split when it is issued or sent. */
+const val KEEP_QUOTE_TOGETHER_KEY = "keepQuoteTogether"
+
+fun keepsQuoteTogether(overrides: JsonElement?): Boolean =
+    (((overrides as? JsonObject)?.get(KEEP_QUOTE_TOGETHER_KEY) as? JsonPrimitive)?.content == "true")
 
 /**
  * The per-company discounts stored on a draft, as issue_checkout takes them: those of the

@@ -45,6 +45,13 @@ class CheckoutIssueTest {
         assertEquals(emptyList<CompanyDiscountSpec>(), checkoutDiscountsFrom(overrides("""{"companyDiscounts":{"$tyres":{"kind":"amount","value":10000}}}"""), emptyList()))
     }
 
+    @Test fun `the deliberate one quote mode survives a reopen`() {
+        assertEquals(true, keepsQuoteTogether(overrides("""{"keepQuoteTogether":true}""")))
+        assertEquals(false, keepsQuoteTogether(overrides("""{"keepQuoteTogether":false}""")))
+        assertEquals(false, keepsQuoteTogether(overrides("""{"companyDiscounts":{}}""")))
+        assertEquals(false, keepsQuoteTogether(null))
+    }
+
     @Test fun `the bill panel prices with the stored discounts, or the bill's own`() {
         val o = overrides("""{"companyDiscounts":{"$tyres":{"kind":"percent","value":5}}}""")
         assertEquals(mapOf(tyres to CompanyDiscountSpec(tyres, "percent", 5.0, null)), billDiscountsOf(o, null, 0.0, null, tyres))

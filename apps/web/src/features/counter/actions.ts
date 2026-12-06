@@ -9,6 +9,7 @@ import { resolveShopLocationId } from "@/lib/supabase/locations";
 import { backOfficeTillId } from "@/lib/supabase/till";
 import * as rpc from "@/lib/supabase/rpc";
 import { computeTotals, formatMUR, rupeesToCents } from "@/lib/money";
+import { KEEP_QUOTE_TOGETHER_KEY } from "@/lib/documents/company-split";
 import { isDeterministicRejection, type SettlePhase } from "./settle";
 import { fitSplitToTotal, planSplit } from "./split";
 
@@ -464,6 +465,7 @@ export async function keepCartAction(input: z.infer<typeof keepSchema>): Promise
   const mixed = cartCompanies.length > 1;
   const coDiscounts = (p.data.companyDiscounts ?? []).filter((d) => d.value > 0);
   const splitQuotes = mixed && p.data.as === "quote" && p.data.quotes === "two";
+  const keepQuoteTogether = mixed && (p.data.as === "job" || (p.data.as === "quote" && p.data.quotes === "one"));
   if (mixed && coDiscounts.length && !splitQuotes) {
     return {
       ok: false,
@@ -488,7 +490,7 @@ export async function keepCartAction(input: z.infer<typeof keepSchema>): Promise
         customer_id: p.data.customerId,
         vehicle_id: p.data.vehicleId ?? null,
         template_id: null,
-        template_overrides: {},
+        template_overrides: keepQuoteTogether ? { [KEEP_QUOTE_TOGETHER_KEY]: true } : {},
         valid_until: null,
         due_date: null,
         origin: "standalone",

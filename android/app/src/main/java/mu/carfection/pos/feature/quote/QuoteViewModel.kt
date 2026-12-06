@@ -60,6 +60,7 @@ import mu.carfection.pos.core.network.JobBillDto
 import mu.carfection.pos.core.network.SupersededBill
 import mu.carfection.pos.core.network.TechnicianDto
 import mu.carfection.pos.core.network.UserNameDto
+import mu.carfection.pos.core.network.keepsQuoteTogether
 import mu.carfection.pos.core.network.pinErrorCopy
 import mu.carfection.pos.core.network.uiMessage
 import java.time.Instant
@@ -310,7 +311,7 @@ fun shouldFirePendingBill(pendingArmed: Boolean, armedQuoteId: String?, openQuot
  * refused — after the customer had signed (newQuote and openQuote already cleared it).
  */
 internal fun QuoteState.withoutLastVisit(): QuoteState = copy(
-    docCompanyId = null, checkoutGroupId = null,
+    docCompanyId = null, checkoutGroupId = null, keepQuoteTogether = false,
     overrideTarget = null, approvedMaxCents = null, askOwnerBusy = false,
 )
 
@@ -716,6 +717,8 @@ data class QuoteState(
     val docCompanyId: String? = null,
     /** Set once a split has been issued: every quote of the visit shares it (issue_checkout). */
     val checkoutGroupId: String? = null,
+    /** The New sale "One quote" choice survived the save and must survive issue/send too. */
+    val keepQuoteTogether: Boolean = false,
 ) {
     /** True when this quotation covers more than one car — the only time anything groups. */
     val multiCar: Boolean get() = cars.size > 1
@@ -1232,6 +1235,7 @@ class QuoteViewModel @Inject constructor(
             it.copy(
                 mode = QuoteMode.BUILDER, quoteId = q.id, ref = q.number ?: "Draft", status = q.status,
                 docCompanyId = q.legalEntityId, checkoutGroupId = q.checkoutGroupId,
+                keepQuoteTogether = keepsQuoteTogether(q.templateOverrides),
                 // Opening a DIFFERENT quote ends any amend in progress — it belonged to
                 // whatever was open before, not to this one.
                 amending = false,
@@ -1575,17 +1579,24 @@ class QuoteViewModel @Inject constructor(
      * one-company shop. The database makes the split (issue_checkout, run by the send route) —
      * this only shows it before anything is numbered.
      */
-    fun companyParts(s: QuoteState): List<CompanyPart> {
+    private fun groupedCompanyParts(s: QuoteState): List<CompanyPart> {
         if (s.companies.size < 2 || s.lines.isEmpty()) return emptyList()
         return splitByCompany(s.lines.map { it.toDocLineIn() }, { i -> lineCompany(s, i) }, s.companies)
     }
 
+    /** The preview for a normal split quote. "One quote" shows the combined paper instead. */
+    fun companyParts(s: QuoteState): List<CompanyPart> =
+        if (s.keepQuoteTogether) emptyList() else groupedCompanyParts(s)
+
     /** True while this draft's lines are sold by more than one company — it will go out as several quotes. */
-    fun spansCompanies(s: QuoteState): Boolean = companyParts(s).size > 1
+    fun spansCompanies(s: QuoteState): Boolean = groupedCompanyParts(s).size > 1
+
+    fun singleCombinedQuote(s: QuoteState): Boolean = s.keepQuoteTogether && spansCompanies(s)
 
     /** This quote is (or, once issued, will be) one of a visit's per-company quotes. checkout_group_id
      *  is set only on a split pair (issue_checkout), so this does not wait for the quote list. */
-    private fun isSplitVisit(s: QuoteState): Boolean = !s.checkoutGroupId.isNullOrEmpty() || spansCompanies(s)
+    private fun isSplitVisit(s: QuoteState): Boolean =
+        !s.keepQuoteTogether && (!s.checkoutGroupId.isNullOrEmpty() || spansCompanies(s))
 
     /**
      * What this tablet cannot do yet for a visit split per company. Signing it is fine: the database

@@ -14,6 +14,7 @@ vi.mock("@/lib/supabase/rpc", () => ({
 }));
 
 import { issueAcrossCompanies } from "./issue-across-companies";
+import { KEEP_QUOTE_TOGETHER_KEY } from "@/lib/documents/company-split";
 
 /** A thenable query chain: every filter returns the chain; awaiting it (or maybeSingle) answers. */
 function chain(result: { data?: unknown; count?: number }) {
@@ -68,6 +69,42 @@ describe("issueAcrossCompanies — a two-company shop", () => {
 
     expect(issueCheckout).toHaveBeenCalledWith(sb, "q1", null, "quote-send:q1", null, null);
     expect(rows[0].number).toBe("TTQ-00012");
+  });
+
+  it("keeps the tyre till's One quote choice on issue instead of splitting it", async () => {
+    issueDocument.mockResolvedValue({
+      id: "q1",
+      number: "TTQ-00012",
+      status: "issued",
+      legal_entity_id: "tyres",
+      checkout_group_id: null,
+    });
+    const sb = client({
+      status: "draft",
+      doc_type: "quote",
+      template_overrides: { [KEEP_QUOTE_TOGETHER_KEY]: true },
+      checkout_group_id: null,
+    });
+
+    const rows = await issueAcrossCompanies(sb, "q1", { idempotencyKey: "quote-send:q1" });
+
+    expect(issueCheckout).not.toHaveBeenCalled();
+    expect(issueDocument).toHaveBeenCalledWith(sb, "q1", null, "quote-send:q1", null);
+    expect(rows).toHaveLength(1);
+  });
+
+  it("refuses a One quote draft that would silently drop per-company discounts", async () => {
+    const sb = client({
+      status: "draft",
+      doc_type: "quote",
+      template_overrides: {
+        [KEEP_QUOTE_TOGETHER_KEY]: true,
+        companyDiscounts: { tyres: { kind: "percent", value: 5 } },
+      },
+      checkout_group_id: null,
+    });
+
+    await expect(issueAcrossCompanies(sb, "q1")).rejects.toThrow("single quote");
   });
 
   it("leaves an issued document that was never split to the database's own refusal", async () => {

@@ -29,7 +29,7 @@ import { parseRichDoc } from "@/lib/rich/schema";
 import type { RichDoc } from "@/lib/rich/types";
 import { ATTR_SELECT, attrsFromRow, type ProductAttrs } from "@/lib/products/attrs-row";
 import type { BuilderBusiness } from "@/features/documents/builder/toDocumentProps";
-import { readCompanyDiscounts, COMPANY_DISCOUNTS_KEY, type SplitCompany, type CompanyDiscount } from "@/lib/documents/company-split";
+import { readCompanyDiscounts, COMPANY_DISCOUNTS_KEY, KEEP_QUOTE_TOGETHER_KEY, keepsQuoteTogether, type SplitCompany, type CompanyDiscount } from "@/lib/documents/company-split";
 import { overlayIssuer, ISSUER_FIELDS } from "./issuer";
 
 /** An issuing company as the builder shows it: the split rule's fields plus its own letterhead,
@@ -130,7 +130,7 @@ export async function getBuilderContext(): Promise<BuilderContext> {
     fetchAllResult(() => sb.from("products").select(`id, name, selling_price, price_includes_vat, vat_rate, is_stocked, kind, photo_path, discount_policy, legal_entity_id, ${ATTR_SELECT}`).eq("is_active", true).order("kind").order("name")),
     fetchAllResult(() => sb.from("customers").select("id, name, country, email, phone, address, brn, vat_number").order("name")),
     fetchAllResult(() => sb.from("vehicles").select("id, customer_id, plate, make, model").eq("is_active", true).order("plate")),
-    sb.from("legal_entities").select(`id, vat_registered, quote_prefix, sort_order, is_default, ${ISSUER_FIELDS.join(", ")}`).eq("is_active", true).order("sort_order").order("id"),
+    sb.from("legal_entities").select(`id, vat_registered, quote_prefix, invoice_prefix, sort_order, is_default, ${ISSUER_FIELDS.join(", ")}`).eq("is_active", true).order("sort_order").order("id"),
   ]);
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -191,6 +191,7 @@ export async function getBuilderContext(): Promise<BuilderContext> {
       legalName: c.legal_name,
       vatRegistered: c.vat_registered !== false,
       quotePrefix: c.quote_prefix ?? "",
+      invoicePrefix: c.invoice_prefix ?? "",
       sortOrder: Number(c.sort_order ?? 0),
       isDefault: c.is_default === true,
       // The same overlay the printed A4 uses (issuer.ts): the default company IS the shop's
@@ -219,6 +220,8 @@ export interface LoadedDraft {
   companyDiscounts: Record<string, CompanyDiscount>;
   /** The draft's stored issuing company — where its hand-typed lines go on the next save. */
   legalEntityId: string | null;
+  /** A mixed-company "One quote" draft keeps that choice until it is numbered. */
+  keepQuoteTogether: boolean;
   customFields: { label: string; value: string }[];
   comment: string;
   lines: {
@@ -268,7 +271,7 @@ export async function getDraft(id: string): Promise<LoadedDraft | null> {
   const to = (d.template_overrides ?? {}) as Record<string, unknown>;
   // companyDiscounts is not a section flag — it is read out on its own below.
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  const { customFields: cf, [COMPANY_DISCOUNTS_KEY]: _cd, ...flags } = to;
+  const { customFields: cf, [COMPANY_DISCOUNTS_KEY]: _cd, [KEEP_QUOTE_TOGETHER_KEY]: _keep, ...flags } = to;
   return {
     docId: d.id,
     docType: d.doc_type,
@@ -284,6 +287,7 @@ export async function getDraft(id: string): Promise<LoadedDraft | null> {
     sectionConfig: flags as Partial<SectionFlags>,
     companyDiscounts: readCompanyDiscounts(to),
     legalEntityId: d.legal_entity_id ?? null,
+    keepQuoteTogether: keepsQuoteTogether(to),
     customFields: Array.isArray(cf) ? (cf as { label: string; value: string }[]) : [],
     comment: d.comment ?? "",
     // eslint-disable-next-line @typescript-eslint/no-explicit-any

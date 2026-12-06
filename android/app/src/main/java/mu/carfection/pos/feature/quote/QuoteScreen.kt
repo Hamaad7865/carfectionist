@@ -1215,6 +1215,7 @@ private fun ColumnScope.QuoteBuilder(s: QuoteState, vm: QuoteViewModel, onViewJo
             // company and the combined total replace the single quote's footer. The split may
             // grow into the card's free height (it scrolls inside once that runs out).
             val parts = vm.companyParts(s)
+            val oneCombinedQuote = vm.singleCombinedQuote(s)
             val splitFills = parts.size > 1 && !s.acceptOpen
             Column(
                 Modifier.fillMaxWidth().then(if (splitFills) Modifier.weight(1f, fill = false) else Modifier)
@@ -1248,6 +1249,11 @@ private fun ColumnScope.QuoteBuilder(s: QuoteState, vm: QuoteViewModel, onViewJo
                     if (t.orderDiscountInclCents > 0) {
                         TotalLine("Basket discount", "−" + formatMUR(t.orderDiscountInclCents), Success)
                     }
+                } else if (oneCombinedQuote) {
+                    Text(
+                        "One quote, numbered by the main company. Its later invoice still splits per company; quote-level discounts are off.",
+                        fontFamily = Barlow, fontWeight = FontWeight.Medium, fontSize = 11.5.sp, lineHeight = 16.sp, color = TextMuted,
+                    )
                 } else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                     Text("Basket discount", fontFamily = Barlow, fontWeight = FontWeight.Medium, fontSize = 13.sp, color = TextSecondary)
                     listOf(DiscountMode.PCT to "%", DiscountMode.AMT to "Rs").forEach { (m, lb) ->
@@ -1297,6 +1303,7 @@ private fun ColumnScope.QuoteBuilder(s: QuoteState, vm: QuoteViewModel, onViewJo
                     }
                 }
                 if (vm.vatExemptOnly(s)) TotalLine("VAT", "VAT exempt", TextSecondary)
+                else if (oneCombinedQuote) TotalLine("VAT", formatMUR(t.vatCents), TextSecondary)
                 else TotalLine("VAT 15%", formatMUR(t.vatCents), TextSecondary)
                 Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.Bottom) {
                     Text("TOTAL", fontFamily = Barlow, fontWeight = FontWeight.Bold, fontSize = 13.sp, letterSpacing = 1.sp, color = TextPrimary)

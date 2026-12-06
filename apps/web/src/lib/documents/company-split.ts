@@ -19,6 +19,8 @@ export interface SplitCompany {
   legalName: string;
   vatRegistered: boolean;
   quotePrefix: string;
+  /** The invoice series prefix; older test fixtures may omit it. */
+  invoicePrefix?: string;
   sortOrder: number;
   isDefault: boolean;
 }
@@ -121,6 +123,16 @@ function activeDiscount(d: CompanyDiscount | undefined | null): CompanyDiscount 
 // template_overrides under this key, survives a reload, and is handed to issue_checkout as
 // p_discounts by whoever issues the draft (lib/supabase/issue-across-companies.ts).
 export const COMPANY_DISCOUNTS_KEY = "companyDiscounts";
+/**
+ * A mixed-company quotation can deliberately stay one numbered quote (the tyre till's
+ * "One quote" choice). Its later invoice still splits per company. This flag belongs to the
+ * draft so send, issue, tablet acceptance and retries all make the same choice.
+ */
+export const KEEP_QUOTE_TOGETHER_KEY = "keepQuoteTogether";
+
+export function keepsQuoteTogether(overrides: unknown): boolean {
+  return (overrides as Record<string, unknown> | null | undefined)?.[KEEP_QUOTE_TOGETHER_KEY] === true;
+}
 
 export function readCompanyDiscounts(overrides: unknown): Record<string, CompanyDiscount> {
   const raw = (overrides as Record<string, unknown> | null | undefined)?.[COMPANY_DISCOUNTS_KEY];

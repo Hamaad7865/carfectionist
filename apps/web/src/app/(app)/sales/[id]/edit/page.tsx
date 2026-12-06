@@ -41,6 +41,7 @@ export default async function EditDocumentPage({ params }: { params: Promise<{ i
     sectionConfig: draft.sectionConfig,
     companyDiscounts: draft.companyDiscounts,
     docCompanyId: draft.legalEntityId,
+    keepQuoteTogether: draft.keepQuoteTogether,
     customFields: draft.customFields,
     comment: draft.comment,
     dirty: false,

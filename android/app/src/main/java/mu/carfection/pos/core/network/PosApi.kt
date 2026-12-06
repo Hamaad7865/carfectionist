@@ -337,7 +337,7 @@ class PosApi @Inject constructor(private val client: SupabaseClient) {
     // delivered, a quote drops out of the working list.
     suspend fun fetchQuotes(): List<QuoteRowDto> =
         client.postgrest.from("documents")
-            .select(Columns.raw("id, number, status, customer_id, vehicle_id, total_incl, updated_at, job_id, discount_kind, discount_value, discount_reason, intake, accepted_signature, revision_of, book_for_at, deposit_due, legal_entity_id, checkout_group_id, invoices:documents!source_document_id(id, number, doc_type, status, total_incl, revision_of), job:jobs!documents_job_id_fkey(status), customers(name, email, phone), vehicles(plate, make, model)")) {
+            .select(Columns.raw("id, number, status, customer_id, vehicle_id, total_incl, updated_at, job_id, discount_kind, discount_value, discount_reason, template_overrides, intake, accepted_signature, revision_of, book_for_at, deposit_due, legal_entity_id, checkout_group_id, invoices:documents!source_document_id(id, number, doc_type, status, total_incl, revision_of), job:jobs!documents_job_id_fkey(status), customers(name, email, phone), vehicles(plate, make, model)")) {
                 filter { eq("doc_type", "quote") }
                 order("updated_at", io.github.jan.supabase.postgrest.query.Order.DESCENDING)
                 limit(120) // deep enough that the search bar reaches past the last few days
@@ -1095,7 +1095,14 @@ class PosApi @Inject constructor(private val client: SupabaseClient) {
         val row = client.postgrest.from("documents").select(Columns.raw("template_overrides, discount_kind, discount_value")) {
             filter { eq("id", draftId) }
         }.decodeList<JsonObject>().firstOrNull()
-        val discounts = checkoutDiscountsFrom(row?.get("template_overrides"), checkoutPlan(draftId), ownDiscountOf(row))
+        val overrides = row?.get("template_overrides")
+        if (keepsQuoteTogether(overrides)) {
+            require(storedCompanyDiscounts(overrides).isEmpty()) {
+                "A single quote covering both companies can't carry per-company discounts."
+            }
+            return listOf(issueDocument(draftId, key).id)
+        }
+        val discounts = checkoutDiscountsFrom(overrides, checkoutPlan(draftId), ownDiscountOf(row))
         return issueCheckout(draftId, key, stockLocationId = null, sessionId = null, discounts = discounts).map { it.id }
     }
 

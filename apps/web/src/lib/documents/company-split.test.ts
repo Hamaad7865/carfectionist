@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   combinedTotalCents,
+  keepsQuoteTogether,
+  KEEP_QUOTE_TOGETHER_KEY,
   lineCompanyId,
   orderCompanies,
   readCompanyDiscounts,
@@ -123,6 +125,12 @@ describe("orderCompanies", () => {
 });
 
 describe("per-company discounts on the draft", () => {
+  it("recognises the deliberate one-quote choice stored on the draft", () => {
+    expect(keepsQuoteTogether({ [KEEP_QUOTE_TOGETHER_KEY]: true })).toBe(true);
+    expect(keepsQuoteTogether({ [KEEP_QUOTE_TOGETHER_KEY]: false })).toBe(false);
+    expect(keepsQuoteTogether(null)).toBe(false);
+  });
+
   it("reads only well-formed discounts", () => {
     const got = readCompanyDiscounts({
       bankDetails: true,

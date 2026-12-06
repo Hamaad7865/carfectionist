@@ -87,6 +87,9 @@ export interface BuilderState {
   companyDiscounts?: Record<string, CompanyDiscount>;
   /** The draft's stored company as its last save returned it (hand-typed lines go to it). */
   docCompanyId?: string | null;
+  /** The tyre till's "One quote" choice: this mixed-company draft numbers as one quote,
+   *  while a later invoice still splits per company. */
+  keepQuoteTogether?: boolean;
   customFields: { label: string; value: string }[];
   comment: string; // internal note — shown in Sales list + invoice screen, never on a receipt/PDF
   dirty: boolean;
