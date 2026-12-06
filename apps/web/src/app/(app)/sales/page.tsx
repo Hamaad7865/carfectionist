@@ -1,26 +1,17 @@
 import { Suspense } from "react";
 import Link from "next/link";
-import { Plus, ChevronRight, Store, MessageSquareText } from "lucide-react";
+import { Plus, ChevronRight, Store } from "lucide-react";
 import { listDocuments } from "@/lib/supabase/queries/documents";
 import { getTickets } from "@/lib/supabase/queries/tickets";
 import { DocumentsFilterBar } from "@/features/documents/DocumentsFilterBar";
+import { DocumentsDataTable } from "@/features/documents/DocumentsDataTable";
 import { RowSendButton } from "@/features/documents/RowSendButton";
 import { TicketPopupBoundary } from "@/features/tickets/TicketPopupLoader";
 import { DateRangeFilter } from "@/components/ui/DateRangeFilter";
-import { StatusPill } from "@/components/ui/StatusPill";
 import { formatMUR } from "@/lib/money";
 import { muToday } from "@/lib/mu-date";
 import { btn } from "@/components/ui/button";
 
-const rs = (v: string) => formatMUR(Math.round(Number(v) * 100));
-
-// A DRAFT QUOTE can be sent — sending issues it. The customer has to read a price
-// before they can agree to one, so the quotation travels first and is accepted
-// after. Everything else still needs its number before it can go anywhere.
-const canSend = (r: { number: string | null; doc_type: string; status: string }) =>
-  !!r.number || (r.doc_type === "quote" && r.status === "draft");
-
-const COLS = "grid-cols-[120px_1fr_90px_90px_120px_130px_36px]";
 const TCOLS = "grid-cols-[130px_110px_100px_70px_70px_130px_130px_36px]";
 
 export default async function SalesPage({
@@ -183,91 +174,13 @@ export default async function SalesPage({
       )}
 
       {listView && (
-      <div className="overflow-hidden rounded-[14px] border border-line bg-card">
-        <div className={`hidden md:grid ${COLS} gap-3.5 border-b border-line bg-band px-5 py-3`}>
-          {["Number", "Customer", "Date", "Method", "Status", "Total"].map((h, i) => (
-            <span key={h} className={`text-[10.5px] font-bold uppercase tracking-[0.1em] text-th ${i === 5 ? "text-right" : ""}`}>
-              {h}
-            </span>
-          ))}
-          <span />
-        </div>
-
-        {rows.length === 0 ? (
-          <div className="px-5 py-16 text-center text-[13px] text-faint">
-            {view === "archived"
-              ? "Nothing archived — cancelled bills and declined quotes will collect here."
-              : "No documents yet. Create your first quote or invoice."}
-          </div>
-        ) : (
-          rows.map((r) => (
-            <Link key={r.id} href={`/sales/${r.id}`} className="block border-b border-line hover:bg-sub">
-              {/* Mobile card */}
-              <div className="flex items-start justify-between gap-3 px-4 py-3 md:hidden">
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2">
-                    <span className="num text-[13px] font-bold" style={{ color: r.doc_type === "quote" ? "#6f5cd9" : "#1e6fe0" }}>{r.number ?? "Draft"}</span>
-                    <StatusPill status={r.status} />
-                    {r.hasDiscount && <span className="rounded-[5px] bg-[rgba(245,166,35,0.16)] px-1.5 py-0.5 text-[9.5px] font-bold uppercase tracking-wide text-amber-ink">Disc</span>}
-                    {r.archivedReason && <span className="rounded-[5px] bg-shade/[0.07] px-1.5 py-0.5 text-[9.5px] font-bold uppercase tracking-wide text-faint">{r.archivedReason}</span>}
-                  </div>
-                  <div className="mt-1 truncate text-[13px] font-semibold text-body">{r.customerName ?? "—"}</div>
-                  <div className="mt-0.5 text-[11.5px] text-muted">{r.issue_date ?? r.created_at.slice(0, 10)} · {r.methodLabel}</div>
-                  {r.comment && (
-                    <div className="mt-0.5 flex items-start gap-1 text-[11.5px] text-faint">
-                      <MessageSquareText size={12} className="mt-0.5 shrink-0" />
-                      <span className="line-clamp-2">{r.comment}</span>
-                    </div>
-                  )}
-                  {r.voidReason && <div className="mt-0.5 line-clamp-2 text-[11.5px] text-rose" title={r.voidReason}>Voided — {r.voidReason}</div>}
-                  {r.archivedNote && <div className="mt-0.5 line-clamp-2 text-[11.5px] text-rose" title={r.archivedNote}>Cancelled — {r.archivedNote}</div>}
-                </div>
-                <div className="flex shrink-0 flex-col items-end gap-2">
-                  <div className="num text-[14px] font-bold text-ink-strong">{rs(r.total_incl)}</div>
-                  {canSend(r) && <RowSendButton documentId={r.id} />}
-                </div>
-              </div>
-              {/* Desktop grid */}
-              <div className={`hidden md:grid ${COLS} items-center gap-3.5 px-5 py-3`}>
-                <span className="num text-[12.5px] font-bold" style={{ color: r.doc_type === "quote" ? "#6f5cd9" : "#1e6fe0" }}>{r.number ?? "Draft"}</span>
-                <span className="min-w-0">
-                  <span className="block truncate text-[13px] font-semibold text-body">{r.customerName ?? "—"}</span>
-                  {r.comment && (
-                    <span className="mt-0.5 flex items-center gap-1 text-[11px] text-faint" title={r.comment}>
-                      <MessageSquareText size={11} className="shrink-0" />
-                      <span className="truncate">{r.comment}</span>
-                    </span>
-                  )}
-                  {r.voidReason && <span className="mt-0.5 block truncate text-[11px] text-rose" title={r.voidReason}>Voided — {r.voidReason}</span>}
-                  {r.archivedNote && <span className="mt-0.5 block truncate text-[11px] text-rose" title={r.archivedNote}>Cancelled — {r.archivedNote}</span>}
-                </span>
-                <span className="num text-[12px] text-muted">{r.issue_date ?? r.created_at.slice(0, 10)}</span>
-                <span className="text-[12px] text-muted">{r.methodLabel}</span>
-                <span className="flex items-center gap-1.5">
-                  <StatusPill status={r.status} />
-                  {r.hasDiscount && <span className="rounded-[5px] bg-[rgba(245,166,35,0.16)] px-1.5 py-0.5 text-[9.5px] font-bold uppercase tracking-wide text-amber-ink">Disc</span>}
-                  {r.archivedReason && <span className="rounded-[5px] bg-shade/[0.07] px-1.5 py-0.5 text-[9.5px] font-bold uppercase tracking-wide text-faint">{r.archivedReason}</span>}
-                </span>
-                <span className="num text-right text-[13px] font-bold text-ink-strong">{rs(r.total_incl)}</span>
-                <span className="flex items-center justify-end gap-1.5 text-faint">
-                  {canSend(r) && <RowSendButton documentId={r.id} />}
-                  <ChevronRight size={16} />
-                </span>
-              </div>
-            </Link>
-          ))
-        )}
-
-        <div className="flex items-center justify-between gap-2 bg-band px-4 py-3 sm:px-5">
-          <span className="text-[12px] font-semibold text-th">
-            {count} document{count === 1 ? "" : "s"}
-            {rows.length < count ? ` (showing ${rows.length})` : ""}
-          </span>
-          <span className="text-[13px] font-bold text-body">
-            Total <span className="num text-ink-strong">{formatMUR(totalCents)}</span>
-          </span>
-        </div>
-      </div>
+        <DocumentsDataTable
+          key={`${view}:${JSON.stringify(sp)}`}
+          rows={rows}
+          count={count}
+          totalCents={totalCents}
+          archived={view === "archived"}
+        />
       )}
     </div>
   );
