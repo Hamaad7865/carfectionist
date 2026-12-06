@@ -20,9 +20,12 @@ const schema = z.object({
 
 function addMonths(iso: string, months: number): string {
   const [y, m, d] = iso.split("-").map(Number);
-  const base = new Date(Date.UTC(y, m - 1, d));
-  base.setUTCMonth(base.getUTCMonth() + months);
-  return base.toISOString().slice(0, 10);
+  // Anchor on the FIRST of the month so setUTCMonth never overflows day-of-month
+  // (Jan 31 + 1 month → Mar 3), then clamp to the target month's length.
+  const anchor = new Date(Date.UTC(y, m - 1, 1));
+  anchor.setUTCMonth(anchor.getUTCMonth() + months);
+  const lastDay = new Date(Date.UTC(anchor.getUTCFullYear(), anchor.getUTCMonth() + 1, 0)).getUTCDate();
+  return new Date(Date.UTC(anchor.getUTCFullYear(), anchor.getUTCMonth(), Math.min(d, lastDay))).toISOString().slice(0, 10);
 }
 
 export async function createCertificateAction(input: z.infer<typeof schema>): Promise<Result> {

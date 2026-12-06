@@ -32,6 +32,7 @@ import type { BuilderContext, BuilderCustomer, BuilderVehicle } from "@/lib/supa
 import { reducer, toSaveDraftLines, groupBuilderLines, lineVatMode, nextLineVat, moveLineToCompany, type BuilderState, type BuilderLine, type BuilderCar } from "./state";
 import { toDocumentProps } from "./toDocumentProps";
 import { billToAddress } from "@/lib/pdf/fiscal-lock";
+import { muToday } from "@/lib/mu-date";
 import { NewCustomerButton } from "./NewCustomerButton";
 import { OwnerOverrideDialog } from "@/features/documents/OwnerOverrideDialog";
 import { saveVehicleAction, saveCustomerAddressAction } from "@/features/contacts/actions";
@@ -501,7 +502,7 @@ export function DocumentBuilder({
       terms: ctx.templateTerms,
       assets: ctx.assets,
       number: state.number,
-      issueDate: readOnly ? state.issueDate ?? new Date().toISOString().slice(0, 10) : null,
+      issueDate: readOnly ? state.issueDate ?? muToday() : null,
       cars: state.cars,
     });
     const props = co ? { ...base, vatRegistered: co.vatRegistered } : base;

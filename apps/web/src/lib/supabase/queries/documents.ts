@@ -2,6 +2,12 @@ import { createClient } from "@/lib/supabase/server";
 import { fetchAllRows, fetchAllResult } from "@/lib/supabase/paginate";
 import { methodLabelFor } from "@/lib/method-label";
 
+// Mauritius is UTC+4 (no DST). Build day bounds so timestamptz filters don't
+// misassign transactions recorded near local midnight.
+const MU = "+04:00";
+const dayStart = (d: string) => `${d}T00:00:00${MU}`;
+const dayEnd = (d: string) => `${d}T23:59:59.999${MU}`;
+
 export interface DocFilters {
   type?: string;
   status?: string;
@@ -157,8 +163,8 @@ export async function listDocuments(f: DocFilters): Promise<DocList> {
     q = applyScope(q);
     if (f.type) q = q.eq("doc_type", f.type);
     if (f.status) q = q.eq("status", f.status);
-    if (f.from) q = q.gte("created_at", f.from);
-    if (f.to) q = q.lte("created_at", `${f.to}T23:59:59.999+04:00`);
+    if (f.from) q = q.gte("created_at", dayStart(f.from));
+    if (f.to) q = q.lte("created_at", dayEnd(f.to));
     if (hasCustomer) q = q.ilike("customers.name", `%${f.customer!.trim()}%`);
     return q;
   };

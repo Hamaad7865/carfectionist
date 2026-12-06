@@ -4,6 +4,7 @@ import { NewExpenseForm } from "@/features/purchases/NewExpenseForm";
 import { ExpensesPanel } from "@/features/purchases/ExpensesPanel";
 import { PurchaseOrdersPanel } from "@/features/purchases/PurchaseOrdersPanel";
 import { requireSession } from "@/lib/auth/session";
+import { muToday } from "@/lib/mu-date";
 
 const tabCls = (on: boolean) =>
   `inline-flex h-[38px] items-center justify-center rounded-[10px] px-4 text-[13px] font-bold ${on ? "grad-brand shadow-brand text-white" : "border border-line-2 bg-card text-body"}`;
@@ -14,7 +15,7 @@ export default async function PurchasesPage({ searchParams }: { searchParams: Pr
   const tab = sp.tab === "orders" ? "orders" : "expenses";
   const data = tab === "expenses" ? await getPurchases() : null;
   const poData = tab === "orders" ? await getPurchaseOrders() : null;
-  const today = new Date().toISOString().slice(0, 10);
+  const today = muToday();
   const canDelete = session.role === "owner" || session.role === "manager";
 
   return (

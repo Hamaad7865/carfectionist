@@ -3,6 +3,7 @@ import { getCertificates } from "@/lib/supabase/queries/certificates";
 import { CertificatesPanel } from "@/features/certificates/CertificatesPanel";
 import { getReminders } from "@/lib/supabase/queries/reminders";
 import { RemindersPanel } from "@/features/reminders/RemindersPanel";
+import { muToday } from "@/lib/mu-date";
 
 const tabCls = (on: boolean) =>
   `inline-flex h-[38px] items-center justify-center rounded-[10px] px-4 text-[13px] font-bold ${on ? "grad-brand shadow-brand text-white" : "border border-line-2 bg-card text-body"}`;
@@ -10,7 +11,7 @@ const tabCls = (on: boolean) =>
 export default async function CertificatesPage({ searchParams }: { searchParams: Promise<{ tab?: string }> }) {
   const sp = await searchParams;
   const tab = sp.tab === "reminders" ? "reminders" : "certificates";
-  const today = new Date().toISOString().slice(0, 10);
+  const today = muToday();
   const certData = tab === "certificates" ? await getCertificates(today) : null;
   const remData = tab === "reminders" ? await getReminders(today) : null;
 
