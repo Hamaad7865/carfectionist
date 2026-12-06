@@ -2,7 +2,6 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
 import { Toaster } from "@/components/ui/sonner";
 import type { SessionContext } from "@/lib/auth/session";
 import { hasWhatsApp, hasDeviceWhatsAppShare } from "@/lib/auth/roles";
@@ -21,15 +20,22 @@ export function TyreShell({ ctx, brand, children }: { ctx: SessionContext; brand
   const router = useRouter();
   const nav = useMemo(() => tyreCentreNav(ctx.role, ctx.modules, ctx.tenantId), [ctx.role, ctx.modules, ctx.tenantId]);
   const newSale = isNewSalePath(pathname);
-  const [open, setOpen] = useState(!newSale);
+  const [collapsed, setCollapsed] = useState(newSale);
+  const [mobileOpen, setMobileOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [status, setStatus] = useState<ShellStatus | null>(null);
 
   // New sale wants the room: the sidebar folds to icons there and opens again on the way out.
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- the route decides the default fold
-    setOpen(!newSale);
+    setCollapsed(newSale);
   }, [newSale]);
+
+  // The phone drawer closes whenever the page changes.
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- close on navigation
+    setMobileOpen(false);
+  }, [pathname]);
 
   // Counts re-asked on every navigation — something was just sold, paid or restocked.
   useEffect(() => {
@@ -63,25 +69,31 @@ export function TyreShell({ ctx, brand, children }: { ctx: SessionContext; brand
     // Same as AppShell: what this shop offers (no WhatsApp for the tyre centre) for every
     // client component below — the server actions check hasWhatsApp again.
     <ShopFeaturesProvider whatsapp={hasWhatsApp(ctx.tenantId)} deviceShare={hasDeviceWhatsAppShare(ctx.tenantId)}>
-    <SidebarProvider
-      open={open}
-      onOpenChange={setOpen}
-      className="h-dvh overflow-hidden bg-tc-app"
-      style={{ "--sidebar-width": "16rem", "--sidebar-width-icon": "3.5rem" } as React.CSSProperties}
-    >
-      <TyreSidebar nav={nav} status={status} brandName={brand.name} displayName={ctx.displayName} role={ctx.role} />
-      <SidebarInset className="flex h-dvh min-w-0 flex-col overflow-hidden bg-tc-app">
+    <div className="flex h-dvh overflow-hidden bg-tc-app">
+      <TyreSidebar
+        nav={nav}
+        status={status}
+        brandName={brand.name}
+        displayName={ctx.displayName}
+        role={ctx.role}
+        collapsed={collapsed}
+        onCollapsedChange={setCollapsed}
+        mobileOpen={mobileOpen}
+        onMobileOpenChange={setMobileOpen}
+      />
+      <div className="flex h-dvh min-w-0 flex-1 flex-col overflow-hidden bg-tc-app">
         <TyreTopbar
           nav={nav}
           shop={status?.companies[0]?.name ?? brand.name}
           canSell={canSell}
           onOpenSearch={() => setSearchOpen(true)}
+          onToggleSidebar={() => (window.matchMedia("(min-width: 768px)").matches ? setCollapsed(!collapsed) : setMobileOpen(true))}
         />
         <div className="min-h-0 flex-1 overflow-y-auto">{children}</div>
-      </SidebarInset>
+      </div>
       <TyreCommandSearch open={searchOpen} onOpenChange={setSearchOpen} />
       <Toaster position="bottom-right" />
-    </SidebarProvider>
+    </div>
     </ShopFeaturesProvider>
   );
 }

@@ -82,7 +82,7 @@ describe("ExpenseFields", () => {
     );
     expect(html).toContain('value="899.00"');
     expect(html).toContain('value="134.85"');
-    expect(html).toContain('value="2026-11-04"');
+    expect(html).toContain("4 Nov 2026");
     expect(html).toContain("Total incl. VAT");
     expect(html).toContain("Rs 1,033.85");
   });

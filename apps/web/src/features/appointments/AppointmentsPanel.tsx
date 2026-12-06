@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { CalendarPlus, ArrowRight, Check, Play, X } from "lucide-react";
 import { Field, inputCls, FormError } from "@/components/ui/form";
+import { DateField, DateTimeField } from "@/components/ui/DateField";
 import { createAppointmentAction, setAppointmentStatusAction, convertAppointmentToJobAction } from "./actions";
 import type { AppointmentsData } from "@/lib/supabase/queries/appointments";
 import { btn } from "@/components/ui/button";
@@ -152,7 +153,7 @@ export function AppointmentsPanel({ data }: { data: AppointmentsData }) {
             <div className="rounded-[12px] border border-line bg-band p-3">
               <div className="mb-2.5 text-[10px] font-bold uppercase tracking-[0.08em] text-th">Alignment follow-up</div>
               <Field label="Aligned on">
-                <input type="date" className={inputCls} value={alignedOn} onChange={(e) => setAlignedOn(e.target.value)} />
+                <DateField className={inputCls} value={alignedOn} onChange={setAlignedOn} />
               </Field>
               <div className="mt-2 grid grid-cols-2 gap-2.5">
                 <Field label="Aligned at">
@@ -164,24 +165,22 @@ export function AppointmentsPanel({ data }: { data: AppointmentsData }) {
               </div>
             </div>
           )}
-          <div className="grid grid-cols-[1fr_92px] gap-2.5">
-            <Field label="Date & time"><input type="datetime-local" className={inputCls} value={scheduledAt} onChange={(e) => setScheduledAt(e.target.value)} /></Field>
-            <Field label="Minutes"><input type="number" min={1} max={1440} className={inputCls} value={durationMinutes} onChange={(e) => setDurationMinutes(e.target.value)} /></Field>
-          </div>
+          <Field label="Date & time"><DateTimeField className={inputCls} value={scheduledAt} onChange={setScheduledAt} aria-label="Date and time" /></Field>
           <div className="grid grid-cols-2 gap-3">
+            <Field label="Minutes"><input type="number" min={1} max={1440} className={inputCls} value={durationMinutes} onChange={(e) => setDurationMinutes(e.target.value)} /></Field>
             <Field label="Place of work">
               <select className={inputCls} value={department} onChange={(e) => setDepartment(e.target.value)}>
                 <option value="">—</option>
                 {data.workPlaces.map((place) => <option key={place.id} value={place.name}>{place.name}</option>)}
               </select>
             </Field>
-            <Field label="Assigned to">
-              <select className={inputCls} value={technicianId} onChange={(e) => setTechnicianId(e.target.value)}>
-                <option value="">—</option>
-                {data.technicians.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-              </select>
-            </Field>
           </div>
+          <Field label="Assigned to">
+            <select className={inputCls} value={technicianId} onChange={(e) => setTechnicianId(e.target.value)}>
+              <option value="">—</option>
+              {data.technicians.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+            </select>
+          </Field>
           <Field label="Service"><input className={inputCls} value={service} onChange={(e) => setService(e.target.value)} placeholder="e.g. Full detail + ceramic" /></Field>
           <Field label="Notes (optional)"><input className={inputCls} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Optional" /></Field>
           <button onClick={create} disabled={busy} className={btn("primary", "lg", "gap-2")}>

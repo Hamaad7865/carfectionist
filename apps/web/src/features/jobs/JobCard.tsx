@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { Play, Pause, Plus, Check, Trash2, FileText, FilePlus2, CalendarPlus, X } from "lucide-react";
 import { StatusPill } from "@/components/ui/StatusPill";
+import { DateField, DateTimeField } from "@/components/ui/DateField";
 import { formatMUR } from "@/lib/money";
 import type { JobDetail, JobRefData } from "@/lib/supabase/queries/jobs";
 import { CarDiagram } from "@/features/intake/CarDiagram";
@@ -305,7 +306,7 @@ function FollowUpAppointmentButton({
               <div className="grid grid-cols-[1fr_100px] gap-3">
                 <label className="flex flex-col gap-1">
                   <span className="text-[11px] font-bold uppercase tracking-wide text-th">Next appointment</span>
-                  <input type="datetime-local" className={field} value={scheduledAt} onChange={(e) => setScheduledAt(e.target.value)} />
+                  <DateTimeField className={field} value={scheduledAt} onChange={setScheduledAt} aria-label="Next appointment" />
                 </label>
                 <label className="flex flex-col gap-1">
                   <span className="text-[11px] font-bold uppercase tracking-wide text-th">Minutes</span>
@@ -316,7 +317,7 @@ function FollowUpAppointmentButton({
                 <div className="mb-2.5 text-[10px] font-bold uppercase tracking-[0.08em] text-th">Alignment follow-up</div>
                 <label className="flex flex-col gap-1">
                   <span className="text-[11px] font-bold text-muted">Aligned on</span>
-                  <input type="date" className={field} value={alignedOn} onChange={(e) => setAlignedOn(e.target.value)} />
+                  <DateField className={field} value={alignedOn} onChange={setAlignedOn} aria-label="Aligned on" />
                 </label>
                 <div className="mt-2.5 grid grid-cols-2 gap-3">
                   <label className="flex flex-col gap-1">
@@ -583,11 +584,12 @@ export function JobCard({ job, refData }: { job: JobDetail; refData: JobRefData 
           <div className="mt-4 flex flex-wrap items-end gap-3 border-t border-line pt-4">
             <label className="flex flex-col gap-1">
               <span className="text-[11px] font-bold uppercase tracking-[0.12em] text-faint">Scheduled for</span>
-              <input
-                type="datetime-local"
-                className={`${field} w-[210px]`}
+              <DateTimeField
+                className={field}
+                wrapperClassName="w-[290px]"
+                aria-label="Scheduled for"
                 value={whenInput}
-                onChange={(e) => setWhenInput(e.target.value)}
+                onChange={setWhenInput}
               />
             </label>
             <label className="flex flex-col gap-1">

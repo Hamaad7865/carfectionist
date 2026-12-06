@@ -2,6 +2,7 @@
 
 import { formatMUR, parseMoneyInput } from "@/lib/money";
 import { Field, inputCls } from "@/components/ui/form";
+import { DateField } from "@/components/ui/DateField";
 import type { ExpenseRow } from "@/lib/supabase/queries/purchases";
 
 // One definition of an expense's editable shape, shared by the inline "New
@@ -84,11 +85,11 @@ export function ExpenseFields({
       </Field>
 
       <Field label="Date">
-        <input
-          type="date"
+        <DateField
           className={`${inputCls} num`}
           value={form.date}
-          onChange={(e) => set("date", e.target.value)}
+          onChange={(v) => set("date", v)}
+          required
         />
       </Field>
 

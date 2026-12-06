@@ -2,10 +2,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 
 import {
-  applyDayClick,
   applyMonthClick,
   daysInMonthYMD,
-  firstWeekday,
   formatDMY,
   formatRangeLabel,
   isValidISODate,
@@ -61,31 +59,6 @@ describe('calendar maths', () => {
   it('orders months without a Date', () => {
     expect(monthIndex(2026, 4) < monthIndex(2026, 6)).toBe(true);
     expect(monthIndexOf('2026-06-01') > monthIndexOf('2026-04-30')).toBe(true);
-  });
-
-  it('finds the weekday of the 1st (1 Jun 2026 is a Monday)', () => {
-    expect(firstWeekday(2026, 6)).toBe(1);
-  });
-});
-
-describe('applyDayClick', () => {
-  it('stages an anchor, closes the range on second click, restarts on third', () => {
-    const first = applyDayClick({ anchor: null, end: null }, '2026-06-03');
-    expect(first).toEqual({ anchor: '2026-06-03', end: null });
-    expect(applyDayClick(first, '2026-06-09')).toEqual({
-      anchor: '2026-06-03',
-      end: '2026-06-09',
-    });
-    expect(applyDayClick({ anchor: '2026-06-03', end: '2026-06-09' }, '2026-06-15')).toEqual({
-      anchor: '2026-06-15',
-      end: null,
-    });
-  });
-
-  it('swaps when the second click lands before the anchor', () => {
-    expect(
-      applyDayClick({ anchor: '2026-06-09', end: null }, '2026-06-03'),
-    ).toEqual({ anchor: '2026-06-03', end: '2026-06-09' });
   });
 });
 

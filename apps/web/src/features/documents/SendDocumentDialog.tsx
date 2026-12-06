@@ -6,6 +6,7 @@ import { X, MessageCircle, Mail, Send, Check, Eye, RefreshCw, Clock, Bell, Loade
 import { deliverDocumentAction, getSendContextAction, type SendContext } from "./actions";
 import { useWhatsApp } from "@/components/shell/ShopFeatures";
 import { btn } from "@/components/ui/button";
+import { DateTimeField } from "@/components/ui/DateField";
 
 // The "Send to customer" sheet, modelled on the owner's Refrens reference: a
 // titled WhatsApp/Email sheet with the client's name, the recipient field, the
@@ -252,12 +253,13 @@ export function SendDocumentDialog({
               <div className="flex flex-col gap-2 rounded-[11px] border border-line-2 bg-sub/40 p-1">
                 <Toggle icon={<Clock size={15} />} label="Schedule for later" on={scheduleOn} onChange={setScheduleOn} />
                 {scheduleOn && (
-                  <input
-                    type="datetime-local"
+                  <DateTimeField
                     value={scheduleAt}
                     min={minLocal()}
-                    onChange={(e) => { setScheduleAt(e.target.value); setDone(null); }}
-                    className="mx-1 mb-1 h-10 rounded-[10px] border border-line-2 bg-card px-3 text-[13px] text-ink outline-none focus:border-brand"
+                    onChange={(v) => { setScheduleAt(v); setDone(null); }}
+                    aria-label="Send at"
+                    wrapperClassName="mx-1 mb-1"
+                    className="h-10 rounded-[10px] border border-line-2 bg-card px-3 text-[13px] text-ink outline-none focus:border-brand"
                   />
                 )}
                 {ctx?.kind === "invoice" && (

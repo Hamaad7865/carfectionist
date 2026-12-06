@@ -2,6 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
+import { Calendar, parseISODate, toISODate } from "@/components/ui/calendar";
 import { muToday } from "@/lib/mu-date";
 
 /**
@@ -38,7 +39,6 @@ const MONTHS_LONG = [
   "January", "February", "March", "April", "May", "June",
   "July", "August", "September", "October", "November", "December",
 ];
-const WEEKDAYS = ["S", "M", "T", "W", "T", "F", "S"];
 const POPUP_WIDTH = 302;
 const POPUP_MARGIN = 8; // kept clear of the page edge
 
@@ -92,25 +92,9 @@ export function stepMonth(year: number, month: number, delta: number): { y: numb
   return { y: Math.floor(total / 12), m: (total % 12) + 1 };
 }
 
-/** Weekday (0 = Sunday) of the month's 1st, timezone-free. */
-export function firstWeekday(year: number, month: number): number {
-  return new Date(Date.UTC(year, month - 1, 1)).getUTCDay();
-}
-
 export interface PendingRange {
   anchor: string | null; // staged start day (ISO) — the first click
   end: string | null; // staged end day (ISO) — the second click
-}
-
-/**
- * One day click: no anchor (or a finished range) stages the anchor and waits
- * for the second click; the second click closes the range, swapping when it
- * lands before the anchor.
- */
-export function applyDayClick(pending: PendingRange, day: string): PendingRange {
-  if (!pending.anchor || pending.end) return { anchor: day, end: null };
-  if (day >= pending.anchor) return { anchor: pending.anchor, end: day };
-  return { anchor: day, end: pending.anchor };
 }
 
 /**
@@ -287,8 +271,6 @@ export function PeriodDatePicker({
 
   const anchorIdx = pending.anchor ? monthIndexOf(pending.anchor) : null;
   const endIdx = (pending.end ?? pending.anchor) ? monthIndexOf((pending.end ?? pending.anchor) as string) : null;
-  const daysCount = daysInMonthYMD(view.y, view.m);
-  const leadBlanks = firstWeekday(view.y, view.m);
 
   return (
     <div ref={wrapRef} className="relative">
@@ -408,50 +390,19 @@ export function PeriodDatePicker({
                 </div>
               </div>
             ) : (
-              /* ── day grid ───────────────────────────────────── */
+              /* ── day grid (the shared EasyUI calendar; this popup keeps its own header) ── */
               <div className="px-4 pb-2 pt-3">
-                <div className="grid grid-cols-7 pb-1 text-center text-[11.5px] font-medium text-faint">
-                  {WEEKDAYS.map((w, i) => (
-                    <span key={`${w}-${i}`}>{w}</span>
-                  ))}
-                </div>
-                <div className="grid grid-cols-7 gap-y-0.5">
-                  {Array.from({ length: leadBlanks }, (_, i) => (
-                    <span key={`blank-${i}`} />
-                  ))}
-                  {Array.from({ length: daysCount }, (_, i) => {
-                    const day = isoOf(view.y, view.m, i + 1);
-                    const lo = pending.anchor && (pending.end ?? pending.anchor)
-                      ? [pending.anchor, pending.end ?? pending.anchor].sort()[0]
-                      : null;
-                    const hi = pending.anchor && (pending.end ?? pending.anchor)
-                      ? [pending.anchor, pending.end ?? pending.anchor].sort()[1]
-                      : null;
-                    const isEndpoint = day === pending.anchor || (pending.end != null && day === pending.end);
-                    const inRange = lo != null && hi != null && day > lo && day < hi;
-                    return (
-                      <button
-                        key={day}
-                        type="button"
-                        onClick={() => {
-                          setPending((p) => applyDayClick(p, day));
-                          setError(null);
-                        }}
-                        aria-pressed={isEndpoint}
-                        aria-label={day}
-                        className={`grid h-9 place-items-center text-[13px] transition-colors ${
-                          isEndpoint
-                            ? "rounded-full bg-brand font-bold text-white"
-                            : inRange
-                              ? "bg-[rgba(43,140,255,0.14)] font-semibold text-ink"
-                              : "rounded-full font-medium text-body hover:bg-sub"
-                        }`}
-                      >
-                        <span className="num">{i + 1}</span>
-                      </button>
-                    );
-                  })}
-                </div>
+                <Calendar
+                  mode="range"
+                  hideHeader
+                  month={new Date(view.y, view.m - 1, 1)}
+                  onMonthChange={(d) => setView({ y: d.getFullYear(), m: d.getMonth() + 1 })}
+                  value={{ from: parseISODate(pending.anchor), to: parseISODate(pending.end) }}
+                  onChange={(r) => {
+                    setPending({ anchor: r.from ? toISODate(r.from) : null, end: r.to ? toISODate(r.to) : null });
+                    setError(null);
+                  }}
+                />
               </div>
             )}
 

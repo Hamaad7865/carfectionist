@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { BellPlus, Check, Send, X } from "lucide-react";
 import { Field, inputCls, FormError } from "@/components/ui/form";
+import { DateField } from "@/components/ui/DateField";
 import { createReminderAction, setReminderStatusAction } from "./actions";
 import type { RemindersData } from "@/lib/supabase/queries/reminders";
 import { btn } from "@/components/ui/button";
@@ -74,7 +75,7 @@ export function RemindersPanel({ data, today }: { data: RemindersData; today: st
             <input className={inputCls} value={kind} onChange={(e) => setKind(e.target.value)} placeholder="e.g. Ceramic coating top-up" list="reminder-kinds" />
             <datalist id="reminder-kinds">{KINDS.map((k) => <option key={k} value={k} />)}</datalist>
           </Field>
-          <Field label="Due date"><input type="date" className={inputCls} value={dueDate} onChange={(e) => setDueDate(e.target.value)} /></Field>
+          <Field label="Due date"><DateField className={inputCls} value={dueDate} onChange={setDueDate} /></Field>
           <Field label="Notes (optional)"><input className={inputCls} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Optional" /></Field>
           <button onClick={create} disabled={busy} className={btn("primary", "lg", "gap-2")}>
             <BellPlus size={16} /> {busy ? "Saving…" : "Add reminder"}

@@ -10,6 +10,7 @@ import { CertificateCard } from "./CertificateCard";
 import { btn, btnBase } from "@/components/ui/button";
 import { Modal } from "@/components/ui/Modal";
 import { Field, inputCls, FormError } from "@/components/ui/form";
+import { DateField } from "@/components/ui/DateField";
 
 const field = "h-10 w-full rounded-[11px] border border-line-2 bg-sub px-3 text-[13px] text-ink outline-none focus:border-brand";
 const WARRANTIES = [12, 24, 36, 60];
@@ -117,7 +118,7 @@ export function CertificatesPanel({ data, today }: { data: CertificatesData; tod
               </label>
               <label className="flex flex-col gap-1">
                 <span className="text-[10.5px] font-bold uppercase tracking-wide text-faint">Applied</span>
-                <input type="date" className={field} value={appliedAt} onChange={(e) => setAppliedAt(e.target.value)} />
+                <DateField className={field} value={appliedAt} onChange={setAppliedAt} aria-label="Applied" required />
               </label>
               <label className="flex flex-col gap-1">
                 <span className="text-[10.5px] font-bold uppercase tracking-wide text-faint">Notes (optional)</span>

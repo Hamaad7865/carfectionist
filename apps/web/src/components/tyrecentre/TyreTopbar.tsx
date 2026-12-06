@@ -4,7 +4,7 @@ import { useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { CircleHelp, Keyboard, Map, Plus, Search } from "lucide-react";
-import { SidebarTrigger } from "@/components/ui/sidebar";
+import { SidebarTrigger } from "@/components/ui/easy-sidebar";
 import { Separator } from "@/components/ui/separator";
 import { Breadcrumb } from "@/components/ui/breadcrumb";
 import { ExpandableSearch } from "@/components/ui/expandable-search";
@@ -132,12 +132,15 @@ export function TyreTopbar({
   shop,
   canSell,
   onOpenSearch,
+  onToggleSidebar,
 }: {
   nav: TcNav;
   shop: string;
   canSell: boolean;
   /** The full ⌘K palette — on phones the bar shows an icon instead of the pill. */
   onOpenSearch: () => void;
+  /** Folds the menu on desktop; opens it as a drawer on phones. */
+  onToggleSidebar: () => void;
 }) {
   const pathname = usePathname();
   const router = useRouter();
@@ -166,7 +169,7 @@ export function TyreTopbar({
 
   return (
     <header className="sticky top-0 z-30 flex h-14 shrink-0 items-center gap-2 border-b border-tc-line bg-tc-app/85 px-3 backdrop-blur-md sm:px-5">
-      <SidebarTrigger className="size-8 rounded-full text-tc-body hover:bg-tc-card sm:size-9" />
+      <SidebarTrigger onClick={onToggleSidebar} className="size-8 rounded-full text-tc-body hover:bg-tc-card sm:size-9" />
       <Separator orientation="vertical" className="mx-0.5 !h-5 bg-tc-line sm:mx-1" />
       <Breadcrumb items={trail} as={Link} separator="chevron" className="hidden min-w-0 text-[13px] sm:block" />
       <span className="truncate text-[14px] font-semibold text-tc-ink sm:hidden">{trail.at(-1)?.label}</span>
