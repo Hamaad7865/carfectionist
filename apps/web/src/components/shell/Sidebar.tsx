@@ -102,7 +102,7 @@ export function Sidebar({
         New document
       </Link>
 
-      <div className="-mx-1 flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto px-1 pb-3">
+      <div className="hover-scroll -mx-1 flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto px-1 pb-3">
         {sections.map((section) => {
           const holdsActive = section.items.some((i) => isActive(i.href));
           const open = !section.label || holdsActive || !collapsed.includes(section.key);

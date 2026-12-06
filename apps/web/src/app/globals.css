@@ -134,6 +134,19 @@
 :root[data-theme="dark"] ::-webkit-scrollbar-thumb {
   background: rgba(255, 255, 255, 0.14);
 }
+
+/* Sidebar list: the scrollbar shows only while the mouse is over it (the track
+   keeps its width, so nothing shifts when it appears). */
+.hover-scroll::-webkit-scrollbar-thumb,
+:root[data-theme="dark"] .hover-scroll::-webkit-scrollbar-thumb {
+  background: transparent;
+}
+.hover-scroll:hover::-webkit-scrollbar-thumb {
+  background: rgba(15, 23, 32, 0.14);
+}
+:root[data-theme="dark"] .hover-scroll:hover::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.14);
+}
 :root[data-theme="dark"] ::selection {
   color: #f3f6f9;
 }
