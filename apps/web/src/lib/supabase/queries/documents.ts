@@ -1,6 +1,8 @@
 import { createClient } from "@/lib/supabase/server";
 import { fetchAllRows, fetchAllResult } from "@/lib/supabase/paginate";
 import { methodLabelFor } from "@/lib/method-label";
+import type { LinkedDoc } from "@/lib/documents/links";
+import { LINK_COLUMNS, loadCompanies, loadDocumentLinks } from "@/lib/supabase/queries/document-links";
 
 // Mauritius is UTC+4 (no DST). Build day bounds so timestamptz filters don't
 // misassign transactions recorded near local midnight.
@@ -36,6 +38,8 @@ export interface DocListRow {
   archivedReason: string | null;
   /** The human sentence behind it (the cancel reason), when there is one. */
   archivedNote: string | null;
+  /** The other documents of the same sale — a two-company shop's quote pair, its invoices, credit notes. */
+  links?: LinkedDoc[];
 }
 
 export interface DocList {
@@ -172,7 +176,7 @@ export async function listDocuments(f: DocFilters): Promise<DocList> {
   const listQ = applyFilters(
     sb
       .from("documents")
-      .select(`id, doc_type, status, number, issue_date, created_at, total_incl, amount_paid, discount_kind, discount_value, comment, void_reason, archived_at, payments(method, amount), ${rel}`)
+      .select(`${LINK_COLUMNS}, issue_date, created_at, total_incl, amount_paid, discount_kind, discount_value, comment, void_reason, archived_at, payments(method, amount), ${rel}`)
       .order("created_at", { ascending: false })
       .limit(200),
   );
@@ -180,8 +184,12 @@ export async function listDocuments(f: DocFilters): Promise<DocList> {
   // 1000-row cap (+ inner join only when filtering by customer).
   const makeTotQ = () => applyFilters(sb.from("documents").select(hasCustomer ? "total_incl, customers!inner(name)" : "total_incl"));
 
-  const [listRes, totArr] = await Promise.all([listQ, fetchAllRows(makeTotQ)]);
+  const [listRes, totArr, companies] = await Promise.all([listQ, fetchAllRows(makeTotQ), loadCompanies(sb)]);
   if (listRes.error) throw new Error(listRes.error.message);
+
+  // The other documents of each row's sale (a two-company shop only). It decorates the list, so a
+  // failed lookup must not take the list down with it.
+  const links = await loadDocumentLinks(sb, (listRes.data ?? []) as unknown[], companies).catch(() => new Map<string, LinkedDoc[]>());
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const rows = ((listRes.data ?? []) as any[]).map((d) => {
@@ -197,6 +205,7 @@ export async function listDocuments(f: DocFilters): Promise<DocList> {
       amount_paid: d.amount_paid,
       customerName: d.customers?.name ?? null,
       methodLabel,
+      links: links.get(d.id) ?? [],
       hasDiscount: d.discount_kind != null && Number(d.discount_value) > 0,
       comment: d.comment ?? null,
       voidReason: d.status === "void" ? (d.void_reason ?? null) : null,

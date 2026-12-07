@@ -14,6 +14,7 @@ import {
 } from "@/components/ui/advanced-data-table";
 import { StatusPill } from "@/components/ui/StatusPill";
 import { RowSendButton } from "@/features/documents/RowSendButton";
+import { LinkedDocChips } from "@/features/documents/LinkedDocs";
 import { formatMUR } from "@/lib/money";
 import type { DocListRow } from "@/lib/supabase/queries/documents";
 import { selectedDocumentsCsv } from "./documents-table-export";
@@ -42,6 +43,7 @@ const searchText = (row: DocListRow) =>
     row.voidReason,
     row.archivedReason,
     row.archivedNote,
+    ...(row.links ?? []).map((l) => l.number),
   ]
     .filter(Boolean)
     .join(" ");
@@ -103,6 +105,7 @@ function DocumentCard({ row }: { row: DocListRow }) {
           {row.methodLabel ? ` · ${row.methodLabel}` : ""}
         </div>
         <DocumentNotes row={row} />
+        <LinkedDocChips selfType={row.doc_type} links={row.links} />
       </div>
       <div className="flex shrink-0 flex-col items-end gap-2">
         <div className="num text-[14px] font-bold text-ink-strong">{formatMUR(rowTotalCents(row))}</div>
@@ -184,10 +187,13 @@ export function DocumentsDataTable({
         accessorFn: (row) => row.customerName ?? "",
         sortable: true,
         cell: ({ row }) => (
-          <Link href={rowHref(row)} className="block min-w-0">
-            <span className="block truncate font-semibold">{row.customerName ?? "—"}</span>
-            <DocumentNotes row={row} />
-          </Link>
+          <div className="min-w-0">
+            <Link href={rowHref(row)} className="block min-w-0">
+              <span className="block truncate font-semibold">{row.customerName ?? "—"}</span>
+              <DocumentNotes row={row} />
+            </Link>
+            <LinkedDocChips selfType={row.doc_type} links={row.links} />
+          </div>
         ),
       },
       {
