@@ -6,53 +6,22 @@ import { createPortal } from "react-dom";
 import { ReceiptCard } from "@/components/pdf/ReceiptCard";
 import type { ReceiptData } from "@/lib/supabase/queries/receipt";
 import { placePeek } from "./peek-placement";
+import { cachedReceipt, warmReceipt } from "./receipt-cache";
 
 /*
  * A bill link that peeks: hover it (or long-press on a tablet) and the receipt slip springs
  * out beside it, iPhone-style, without leaving the page. Click still opens the bill.
  *
- * Speed comes from three things: the slip data is fetched the moment the pointer enters the
- * row (`warmReceipt`), kept for a minute, and once one peek is showing, the next one opens
- * with no delay so you can run the cursor down a column of bills.
+ * Speed comes from three things: slips are held once loaded (receipt-cache — a screen can load
+ * all of its own up front with ReceiptPrefetch), one is fetched the moment the pointer enters
+ * its row, and once one peek is showing, the next one opens with no delay so you can run the
+ * cursor down a column of bills.
  */
 
-const TTL_MS = 60_000;
 const OPEN_DELAY_MS = 110;
 const CLOSE_DELAY_MS = 140;
 const LONG_PRESS_MS = 380;
 const PAPER = "#faf7f1";
-
-const pending = new Map<string, { at: number; p: Promise<ReceiptData | null> }>();
-const ready = new Map<string, { at: number; r: ReceiptData }>();
-
-function fresh(at: number) {
-  return Date.now() - at < TTL_MS;
-}
-
-/** Start loading a bill's slip (and its logo) so a peek can open on it instantly. */
-export function warmReceipt(docId: string): Promise<ReceiptData | null> {
-  const hit = pending.get(docId);
-  if (hit && fresh(hit.at)) return hit.p;
-  const p = fetch(`/api/documents/${docId}/receipt`, { credentials: "same-origin" })
-    .then((res) => (res.ok ? (res.json() as Promise<ReceiptData>) : null))
-    .catch(() => null)
-    .then((r) => {
-      if (r) {
-        ready.set(docId, { at: Date.now(), r });
-        if (r.logoUrl && typeof Image !== "undefined") new Image().src = r.logoUrl;
-      } else if (pending.get(docId)?.p === p) {
-        pending.delete(docId); // let the next hover try again
-      }
-      return r;
-    });
-  pending.set(docId, { at: Date.now(), p });
-  return p;
-}
-
-function readyReceipt(docId: string): ReceiptData | undefined {
-  const hit = ready.get(docId);
-  return hit && fresh(hit.at) ? hit.r : undefined;
-}
 
 // Only one peek on screen; handing over to the next one is immediate.
 let active: { owner: symbol; dismiss: () => void } | null = null;
@@ -114,9 +83,10 @@ export function ReceiptPeek({
       leaving.current = null;
       if (active && active.owner !== me) active.dismiss();
       active = { owner: me, dismiss };
-      const cached = readyReceipt(docId);
+      // Show what is held at once; an old slip is swapped for the fresh one when it lands.
+      const cached = cachedReceipt(docId);
       setData(cached);
-      if (!cached) void warmReceipt(docId).then(setData);
+      void warmReceipt(docId).then((r) => setData(r ?? cached ?? null));
       modeRef.current = m;
       setMode(m);
     },

@@ -3,6 +3,7 @@ import { Receipt } from "lucide-react";
 import { formatMUR } from "@/lib/money";
 import { btn } from "@/components/ui/button";
 import { ReceiptPeek } from "@/features/documents/ReceiptPeek";
+import { ReceiptPrefetch } from "@/features/documents/ReceiptPrefetch";
 import { platesLabel, qtyLabel, servicesLabel, type SalesJournal, type JournalInvoiceRef, type ServiceDone } from "@/lib/supabase/queries/sales-journal";
 import { rangeLabel, shortRangeLabel, type Range } from "./periods";
 
@@ -94,9 +95,12 @@ export function SalesJournalView({
   const cmp = !!prior;
   /** Append the comparison column to a grid template when comparing. */
   const grid = (base: string) => ({ gridTemplateColumns: cmp ? `${base} 170px` : base });
+  // Every bill with a Receipt button, top of the page first — the order their slips load in.
+  const billIds = [...j.payments.flatMap((p) => p.invoices), ...j.deposits, ...j.onAccount, ...j.settlingEarlier].map((r) => r.id);
 
   return (
     <div className="flex flex-col gap-4">
+      <ReceiptPrefetch docIds={[...new Set(billIds)]} />
       {/* ── period header ── */}
       <div>
         <div className="text-[12px] font-bold uppercase tracking-[0.12em] text-faint">{businessName}</div>

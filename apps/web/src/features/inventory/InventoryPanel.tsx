@@ -11,7 +11,8 @@ import { pickSalesFloor } from "@/lib/supabase/locations";
 import { onHandAt, roundQty } from "@/lib/stock/balance";
 import { btn } from "@/components/ui/button";
 import { StockApprovalDialog, type PendingAdjustment } from "./StockApprovalDialog";
-import { ReceiptPeek, warmReceipt } from "@/features/documents/ReceiptPeek";
+import { ReceiptPeek } from "@/features/documents/ReceiptPeek";
+import { warmReceipt } from "@/features/documents/receipt-cache";
 
 /** The shop's stock-movement vocabulary. Mirror of the tablet's STOCK_REASONS
  *  (android .../feature/stock/StockViewModel.kt) — keep the two in step so the
