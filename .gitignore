@@ -58,4 +58,8 @@ scripts/.merge-lucas-snapshot.json
 # Local AI-tool scratch state, not project source
 .opencode/
 .zcode/
+.claude/settings.json
+.claude/settings.local.json
+.claude/worktrees/
+.mcp.json
 scripts/_tmp-*.mjs
