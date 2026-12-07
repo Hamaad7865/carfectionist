@@ -60,6 +60,7 @@ scripts/.merge-lucas-snapshot.json
 .zcode/
 .claude/settings.json
 .claude/settings.local.json
+.claude/launch.json
 .claude/worktrees/
 .mcp.json
 scripts/_tmp-*.mjs
