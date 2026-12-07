@@ -127,12 +127,15 @@ const checkboxCls = "size-4 cursor-pointer accent-brand";
 export interface DataTableToolbarProps {
   searchPlaceholder?: string;
   onBulkExport?: (selectedIds: string[]) => void;
+  /** Extra buttons inside the "N selected" pill, e.g. a bulk delete. */
+  bulkActions?: (ctx: { selectedIds: string[]; clearSelection: () => void }) => React.ReactNode;
   className?: string;
 }
 
 export function DataTableToolbar({
   searchPlaceholder = "Search…",
   onBulkExport,
+  bulkActions,
   className,
 }: DataTableToolbarProps) {
   const {
@@ -207,6 +210,7 @@ export function DataTableToolbar({
                 Export CSV
               </button>
             )}
+            {bulkActions?.({ selectedIds: Array.from(selectedRowIds), clearSelection })}
             <button
               type="button"
               aria-label="Clear selection"

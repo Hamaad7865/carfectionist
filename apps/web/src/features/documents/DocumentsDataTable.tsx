@@ -15,6 +15,7 @@ import {
 import { StatusPill } from "@/components/ui/StatusPill";
 import { RowSendButton } from "@/features/documents/RowSendButton";
 import { LinkedDocChips } from "@/features/documents/LinkedDocs";
+import { BulkDeleteDrafts } from "./BulkDeleteDrafts";
 import { formatMUR } from "@/lib/money";
 import type { DocListRow } from "@/lib/supabase/queries/documents";
 import { selectedDocumentsCsv } from "./documents-table-export";
@@ -272,6 +273,9 @@ export function DocumentsDataTable({
       <DataTableToolbar
         searchPlaceholder="Search these documents…"
         onBulkExport={(selectedIds) => downloadSelected(rows, selectedIds)}
+        bulkActions={({ selectedIds, clearSelection }) => (
+          <BulkDeleteDrafts rows={rows} selectedIds={selectedIds} clearSelection={clearSelection} />
+        )}
       />
       <DataTableContent
         emptyTitle={archived ? "Nothing archived" : "No documents yet"}

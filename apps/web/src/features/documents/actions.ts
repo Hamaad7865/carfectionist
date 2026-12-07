@@ -249,29 +249,65 @@ async function explainDeleteRefusal(sb: Awaited<ReturnType<typeof createClient>>
   return `${named}${voided} was raised from this one and still refers back to it, so this draft can't be deleted.`;
 }
 
+/** Discards one draft and returns why it refused, or null when it is gone.
+ *
+ *  Via the discard_draft RPC, not a direct delete: PostgREST's delete plan locks the doomed
+ *  rows with SELECT … FOR UPDATE, which needs the UPDATE privilege that 20260711000001
+ *  revoked from documents — a direct delete has failed with "permission denied" ever since.
+ *  The RPC carries the same guards (draft only, own tenant, WRITE_ROLES) and writes an audit
+ *  row. It raises on anything still referring to the draft (revision, job, bill).
+ *
+ *  The server client hands the failure back as `error` rather than throwing — reading only
+ *  the awaited value reported success for a draft that was still there. */
+async function discardOne(sb: Awaited<ReturnType<typeof createClient>>, id: string): Promise<string | null> {
+  const { error } = await sb.rpc("discard_draft", { p_document_id: id });
+  if (!error) return null;
+  const msg = error.message;
+  if (msg.includes("document not found")) {
+    return "This document can no longer be deleted — it may have been issued or already removed.";
+  }
+  if (msg.includes("only a draft")) return "Only a draft can be deleted — this one has been issued.";
+  if (msg.includes("foreign key")) return explainDeleteRefusal(sb, id);
+  return msg;
+}
+
 export async function deleteDraftAction(id: string): Promise<ActionResult<{ id: string }>> {
   await requireRole(...WRITE_ROLES);
   const sb = await createClient();
-  try {
-    // Via the discard_draft RPC, not a direct delete: PostgREST's delete plan
-    // locks the doomed rows with SELECT … FOR UPDATE, which needs the UPDATE
-    // privilege that 20260711000001 revoked from documents — a direct delete
-    // has failed with "permission denied" ever since. The RPC carries the same
-    // guards (draft only, own tenant, WRITE_ROLES) and writes an audit row. It
-    // raises on anything still referring to the draft (revision, job, bill).
-    await sb.rpc("discard_draft", { p_document_id: id });
-    revalidatePath("/sales");
-    return { ok: true, data: { id } };
-  } catch (e) {
-    const msg = (e as Error).message;
-    if (msg.includes("document not found")) {
-      return { ok: false, error: "This document can no longer be deleted — it may have been issued or already removed." };
+  const refused = await discardOne(sb, id);
+  if (refused) return { ok: false, error: refused };
+  revalidatePath("/sales");
+  return { ok: true, data: { id } };
+}
+
+const deleteDraftsSchema = z.array(z.string().uuid()).min(1).max(200);
+
+/** Delete several drafts from the list. Each one goes through the same guarded RPC, so an
+ *  issued document in the batch is refused rather than touched. One that is still referred
+ *  to by another draft in the batch is retried once the rest are gone. */
+export async function deleteDraftsAction(
+  ids: string[],
+): Promise<ActionResult<{ deleted: string[]; failed: { id: string; error: string }[] }>> {
+  await requireRole(...WRITE_ROLES);
+  const parsed = deleteDraftsSchema.safeParse(ids);
+  if (!parsed.success) return { ok: false, error: "Select between 1 and 200 drafts." };
+  const sb = await createClient();
+
+  const deleted: string[] = [];
+  let pending = [...new Set(parsed.data)];
+  let failed: { id: string; error: string }[] = [];
+  for (let pass = 0; pass < 2 && pending.length > 0; pass++) {
+    failed = [];
+    for (const id of pending) {
+      const refused = await discardOne(sb, id);
+      if (refused) failed.push({ id, error: refused });
+      else deleted.push(id);
     }
-    if (msg.includes("violates foreign key") || msg.includes("foreign key")) {
-      return { ok: false, error: await explainDeleteRefusal(sb, id) };
-    }
-    return { ok: false, error: msg };
+    if (deleted.length === 0 || failed.length === 0) break;
+    pending = failed.map((f) => f.id);
   }
+  if (deleted.length > 0) revalidatePath("/sales");
+  return { ok: true, data: { deleted, failed } };
 }
 
 export async function duplicateDocumentAction(id: string): Promise<ActionResult<rpc.DocumentRow>> {
