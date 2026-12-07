@@ -17,4 +17,13 @@ class ShareCaptionTest {
         "Garage De L'Est — Total Rs 50.00",
         shareCaption(" Garage De L'Est ", listOf(null), 5_000),
     )
+
+    @Test fun `one link goes on its own line under the caption`() = assertEquals(
+        "Shop — Total Rs 50.00\nhttps://x/d/t1",
+        shareMessage("Shop — Total Rs 50.00", listOf("INV-1"), listOf("https://x/d/t1")),
+    )
+    @Test fun `several bills each get their number beside the link`() = assertEquals(
+        "Shop\nINV-1: https://x/d/a\nSRV-2: https://x/d/b",
+        shareMessage("Shop", listOf("INV-1", "SRV-2"), listOf("https://x/d/a", "https://x/d/b")),
+    )
 }

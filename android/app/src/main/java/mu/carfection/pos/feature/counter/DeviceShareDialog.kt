@@ -43,12 +43,12 @@ import mu.carfection.pos.ui.theme.TextSecondary
 
 /**
  * "Send on WhatsApp" for a shop with [CounterUiState.deviceShare] (the tyre centre): the cashier
- * checks the customer's number, the invoice PDF is saved on this tablet and the WhatsApp app
- * installed here opens on that customer's chat with it attached. The cashier taps Send there.
+ *  checks the customer's number and the WhatsApp app installed here opens on that customer's
+  * chat (wa.me) with the invoice's public link typed in. The cashier taps Send there.
  *
  * Whether the number is on WhatsApp can't be checked beforehand, and nothing here tries — WhatsApp
  * says "this number isn't on WhatsApp" itself. So when the cashier comes back the dialog stays up
- * with the other ways out (share sheet, a text-only wa.me), and Print / the slip stay on the screen
+ * with another way out (the share sheet), and Print / the slip stay on the screen
  * behind it. It never calls the server's WhatsApp send.
  */
 @Composable
@@ -58,12 +58,12 @@ internal fun DeviceShareDialog(s: CounterUiState, vm: CounterViewModel, target: 
     var outcome by remember { mutableStateOf<WhatsAppShare.Outcome?>(null) }
     val digits = PhoneMU.normalize(phone)
 
-    // The PDFs are saved: open WhatsApp once for this share.
+    // The links are ready: open WhatsApp once for this share.
     val ready = s.shareReady
     LaunchedEffect(ready) {
-        if (ready != null) outcome = WhatsAppShare.open(context, ready.uris, ready.caption, ready.digits)
+        if (ready != null) outcome = WhatsAppShare.open(context, ready.caption, ready.digits)
     }
-    // Whatever way the dialog goes, the saved PDFs and the message go with it.
+    // Whatever way the dialog goes, the message goes with it.
     DisposableEffect(Unit) { onDispose { vm.closeDeviceShare() } }
 
     Dialog(onDismissRequest = onClose) {
@@ -73,8 +73,8 @@ internal fun DeviceShareDialog(s: CounterUiState, vm: CounterViewModel, target: 
         ) {
             Text("SEND ON WHATSAPP", color = TextPrimary, fontFamily = Condensed, fontWeight = FontWeight.Bold, fontSize = 22.sp, letterSpacing = 1.2.sp)
             Text(
-                if (target.ids.size > 1) "Each company’s invoice goes as its own PDF, from this tablet’s WhatsApp."
-                else "The invoice goes as a PDF, from this tablet’s WhatsApp.",
+                if (target.ids.size > 1) "Each company’s invoice goes as its own link, from this tablet’s WhatsApp."
+                else "The invoice goes as a link, from this tablet’s WhatsApp.",
                 color = TextSecondary, fontFamily = Barlow, fontSize = 14.sp,
             )
             FilledInput(
@@ -87,21 +87,17 @@ internal fun DeviceShareDialog(s: CounterUiState, vm: CounterViewModel, target: 
                 is WhatsAppShare.Outcome.Opened -> when (o.pkg) {
                     WhatsAppShare.BUSINESS, WhatsAppShare.CONSUMER ->
                         "WhatsApp is open on this customer. Tap Send there. If it says the number isn’t on WhatsApp, use another way below — Print stays on this screen."
-                    "wa.me" -> "Opened the message only (no PDF). Tap Send there — Print stays on this screen."
-                    else -> "Pick where to send the PDF. Print stays on this screen."
+                    else -> "Pick where to send the invoice. Print stays on this screen."
                 }
                 WhatsAppShare.Outcome.NotInstalled ->
                     "WhatsApp isn’t installed on this tablet. Install WhatsApp Business, or share another way."
-                is WhatsAppShare.Outcome.Failed -> "WhatsApp wouldn’t take the invoice (${o.message}). Share another way."
+                is WhatsAppShare.Outcome.Failed -> "WhatsApp wouldn’t open the chat (${o.message}). Share another way."
                 null -> null
             }
             if (message != null) Text(message, color = if (s.shareError != null || outcome !is WhatsAppShare.Outcome.Opened) Danger else TextSecondary, fontFamily = Barlow, fontSize = 13.5.sp)
 
-            // Other ways out — shown once WhatsApp has been tried, or the share needs a fallback.
-            if (outcome != null && ready != null) Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                Key("Share another way", Modifier.weight(1f)) { outcome = WhatsAppShare.openChooser(context, ready.uris, ready.caption) }
-                Key("Text only (wa.me)", Modifier.weight(1f)) { outcome = WhatsAppShare.openWaMe(context, ready.digits, ready.caption) }
-            }
+            // Another way out — shown once WhatsApp has been tried.
+            if (outcome != null && ready != null) Key("Share another way", Modifier.fillMaxWidth()) { outcome = WhatsAppShare.openChooser(context, ready.caption) }
 
             Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                 Box(Modifier.weight(1f).height(52.dp).background(InsetAlt, RoundedCornerShape(14.dp)).clickable(onClick = onClose), contentAlignment = Alignment.Center) {
@@ -113,7 +109,7 @@ internal fun DeviceShareDialog(s: CounterUiState, vm: CounterViewModel, target: 
                         .clickable(enabled = ok) { outcome = null; vm.prepareDeviceShare(target, phone) },
                     contentAlignment = Alignment.Center,
                 ) {
-                    if (s.shareBusy) mu.carfection.pos.ui.BusyLabel("Getting the PDF…", TextMuted, 16.sp)
+                    if (s.shareBusy) mu.carfection.pos.ui.BusyLabel("Getting the link…", TextMuted, 16.sp)
                     else Text(
                         if (outcome != null) "Open again" else "Open WhatsApp",
                         color = if (ok) AccentInk else TextMuted, fontFamily = Barlow, fontWeight = FontWeight.Bold, fontSize = 16.sp,

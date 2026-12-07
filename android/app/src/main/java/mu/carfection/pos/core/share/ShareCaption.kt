@@ -15,3 +15,12 @@ fun shareCaption(shopName: String, invoiceNumbers: List<String?>, totalCents: Lo
     parts += "Total ${formatMUR(totalCents)}"
     return parts.filter { it.isNotEmpty() }.joinToString(" — ")
 }
+
+/** The caption plus the invoice link(s) — one bare link, or "INV-0012: link" per bill when there are several. */
+fun shareMessage(caption: String, invoiceNumbers: List<String?>, links: List<String>): String {
+    if (links.isEmpty()) return caption
+    val lines = if (links.size == 1) links else links.mapIndexed { i, url ->
+        invoiceNumbers.getOrNull(i)?.trim()?.takeIf(String::isNotEmpty)?.let { "$it: $url" } ?: url
+    }
+    return (listOf(caption) + lines).joinToString("\n")
+}

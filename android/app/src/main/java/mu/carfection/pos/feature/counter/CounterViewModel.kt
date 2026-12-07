@@ -90,8 +90,8 @@ data class DeviceShareTarget(
     val email: String = "",
 )
 
-/** The PDFs are saved on the tablet and ready for the WhatsApp app — the dialog opens it. */
-data class DeviceShareReady(val uris: List<android.net.Uri>, val caption: String, val digits: String)
+/** The message (with the invoice link(s)) is ready for the customer's chat — the dialog opens it. */
+data class DeviceShareReady(val caption: String, val digits: String)
 
 /** Everything the counter screen renders. Totals are always derived, never stored. */
 data class CounterUiState(
@@ -794,7 +794,7 @@ class CounterViewModel @Inject constructor(
     private val openJobBus: mu.carfection.pos.core.data.OpenJobBus,
     private val openQuoteBus: mu.carfection.pos.core.data.OpenQuoteBus,
     private val sendApi: mu.carfection.pos.core.network.DocumentSendApi,
-    private val pdfApi: mu.carfection.pos.core.network.DocumentPdfApi,
+    private val linkApi: mu.carfection.pos.core.network.DocumentLinkApi,
     private val tray: mu.carfection.pos.core.data.SendTray,
 ) : ViewModel() {
 
@@ -1339,7 +1339,7 @@ class CounterViewModel @Inject constructor(
 
     fun closeEmail() { local.value = local.value.copy(emailBusy = false, emailDone = null, emailError = null) }
 
-    /** Download the PDFs and, when they are saved, publish [CounterUiState.shareReady] for the dialog to open. */
+    /** Get each invoice's public link and publish [CounterUiState.shareReady] for the dialog to open. */
     fun prepareDeviceShare(target: DeviceShareTarget, phone: String) {
         val s = local.value
         if (!s.deviceShare || s.shareBusy) return
@@ -1350,13 +1350,19 @@ class CounterViewModel @Inject constructor(
         }
         local.value = s.copy(shareBusy = true, shareError = null, shareReady = null)
         viewModelScope.launch {
-            val r = pdfApi.fetch(target.ids, target.numbers)
+            val r = linkApi.fetch(target.ids)
             local.value = when (r) {
-                is mu.carfection.pos.core.network.PdfFetch.Ready -> local.value.copy(
+                is mu.carfection.pos.core.network.LinkFetch.Ready -> local.value.copy(
                     shareBusy = false,
-                    shareReady = DeviceShareReady(r.uris, mu.carfection.pos.core.share.shareCaption(target.shopName, target.numbers, target.totalCents), digits),
+                    shareReady = DeviceShareReady(
+                        mu.carfection.pos.core.share.shareMessage(
+                            mu.carfection.pos.core.share.shareCaption(target.shopName, target.numbers, target.totalCents),
+                            target.numbers, r.urls,
+                        ),
+                        digits,
+                    ),
                 )
-                is mu.carfection.pos.core.network.PdfFetch.Failed -> local.value.copy(shareBusy = false, shareError = r.message)
+                is mu.carfection.pos.core.network.LinkFetch.Failed -> local.value.copy(shareBusy = false, shareError = r.message)
             }
         }
     }

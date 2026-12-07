@@ -13,7 +13,6 @@ class WhatsAppShareTest {
         assertEquals("com.whatsapp", WhatsAppShare.choosePackage(setOf("com.whatsapp")))
     }
     @Test fun `neither installed is null, not a crash`() = assertNull(WhatsAppShare.choosePackage(emptySet()))
-    @Test fun `the chat id is digits at s whatsapp net`() = assertEquals("23057123456@s.whatsapp.net", WhatsAppShare.jid("23057123456"))
 
     // The server WhatsApp gate must stay shut for the tyre centre; the device share is its own switch.
     private val tyre = "1f060b86-ad63-4dc7-93fb-a1fdfae18b27"
