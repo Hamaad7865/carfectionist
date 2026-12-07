@@ -15,8 +15,20 @@ export interface IntentPrefetcher {
   now(href: string): void;
   /** The pointer left — drop a hover warm-up that was still waiting. */
   cancel(): void;
-  /** Warm these in order, gently, in the background. Replaces any queue already running. */
-  queue(hrefs: string[], options?: { startMs?: number; gapMs?: number; max?: number }): void;
+  /** Warm these in order, gently, in the background. Replaces any queue already running.
+   *  With `settled`, at most `concurrency` of them are in flight at once (a slow one is given up on
+   *  after `giveUpMs`), so the background work never crowds out the click it is meant to speed up. */
+  queue(
+    hrefs: string[],
+    options?: {
+      startMs?: number;
+      gapMs?: number;
+      max?: number;
+      concurrency?: number;
+      giveUpMs?: number;
+      settled?: (href: string) => boolean;
+    },
+  ): void;
   /** Stop the background queue (hover warm-ups are unaffected). */
   stopQueue(): void;
 }
@@ -60,16 +72,26 @@ export function createIntentPrefetcher(
       warm(href);
     },
     cancel,
-    queue(hrefs, { startMs = 800, gapMs = 250, max = 30 } = {}) {
+    queue(hrefs, { startMs = 800, gapMs = 150, max = 30, concurrency = 2, giveUpMs = 8_000, settled } = {}) {
       stopQueue();
       const todo = [...new Set(hrefs)].slice(0, max);
+      const started: { href: string; at: number }[] = [];
       let i = 0;
       const step = () => {
         queueTimer = null;
         // Anything already fresh (a hover got there first) costs no time slot.
         while (i < todo.length && isFresh(todo[i])) i++;
         if (i >= todo.length) return;
-        warm(todo[i++]);
+        if (settled) {
+          const inFlight = started.filter((s) => clock() - s.at < giveUpMs && !settled(s.href)).length;
+          if (inFlight >= concurrency) {
+            queueTimer = setTimeout(step, 100);
+            return;
+          }
+        }
+        const href = todo[i++];
+        warm(href);
+        started.push({ href, at: clock() });
         if (i < todo.length) queueTimer = setTimeout(step, gapMs);
       };
       queueTimer = setTimeout(step, startMs);

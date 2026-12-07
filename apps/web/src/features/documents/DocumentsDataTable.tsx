@@ -149,8 +149,17 @@ function worthWarming(): boolean {
   return !(c?.saveData || c?.effectiveType === "slow-2g" || c?.effectiveType === "2g");
 }
 
-/** Once the list is up, quietly fetch the issued documents it is showing (top first), so opening
- *  one is instant. Follows paging, search and sorting; pauses while a document is open. */
+/** Has a request for this document finished? The browser's own timing log is the only place a
+ *  router.prefetch() leaves a trace of completing. If it can't tell (log full), the queue's
+ *  give-up timer keeps it moving. */
+function requestFinished(href: string): boolean {
+  return performance
+    .getEntriesByType("resource")
+    .some((e) => e.name.includes(href) && (e as PerformanceResourceTiming).responseEnd > 0);
+}
+
+/** Once the list is up, quietly fetch the issued documents it is showing (top first, two at a time),
+ *  so opening one is instant. Follows paging, search and sorting; pauses while a document is open. */
 function WarmVisibleDocuments({ intent }: { intent: IntentPrefetcher }) {
   const { paginatedData } = useDataTable<DocListRow>();
   const pathname = usePathname();
@@ -159,7 +168,9 @@ function WarmVisibleDocuments({ intent }: { intent: IntentPrefetcher }) {
 
   useEffect(() => {
     if (!key || !onList || !worthWarming()) return;
-    intent.queue(key.split(","));
+    // The page's own files already fill much of the default 250-entry timing log.
+    performance.setResourceTimingBufferSize?.(600);
+    intent.queue(key.split(","), { settled: requestFinished });
     return intent.stopQueue;
   }, [intent, key, onList]);
   return null;

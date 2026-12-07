@@ -90,5 +90,33 @@ describe("createIntentPrefetcher", () => {
       tick(5_000);
       expect(prefetch).toHaveBeenCalledTimes(3);
     });
+
+    it("never has more than two in flight, and moves on as each one settles", () => {
+      const { p, prefetch, tick } = make();
+      const done = new Set<string>();
+      p.queue(["/sales/a", "/sales/b", "/sales/c", "/sales/d"], {
+        startMs: 0,
+        gapMs: 50,
+        concurrency: 2,
+        settled: (h) => done.has(h),
+      });
+      tick(1_000);
+      expect(prefetch.mock.calls).toEqual([["/sales/a"], ["/sales/b"]]);
+      done.add("/sales/a");
+      tick(200);
+      expect(prefetch.mock.calls).toEqual([["/sales/a"], ["/sales/b"], ["/sales/c"]]);
+      done.add("/sales/b").add("/sales/c");
+      tick(500);
+      expect(prefetch.mock.calls).toEqual([["/sales/a"], ["/sales/b"], ["/sales/c"], ["/sales/d"]]);
+    });
+
+    it("gives up on one that never settles, so the queue cannot stall", () => {
+      const { p, prefetch, tick } = make();
+      p.queue(["/sales/a", "/sales/b", "/sales/c"], { startMs: 0, gapMs: 50, concurrency: 1, giveUpMs: 5_000, settled: () => false });
+      for (let t = 0; t < 4_000; t += 100) tick(100);
+      expect(prefetch.mock.calls).toEqual([["/sales/a"]]);
+      for (let t = 0; t < 2_000; t += 100) tick(100);
+      expect(prefetch.mock.calls).toEqual([["/sales/a"], ["/sales/b"]]);
+    });
   });
 });
