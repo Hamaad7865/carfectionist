@@ -26,6 +26,13 @@
   // The binding IS the auth (no account id / API token needed). Requires
   // Browser Rendering enabled on the account (free tier is sufficient).
   "browser": { "binding": "BROWSER" },
+  // The database (Supabase) lives in AWS eu-central-1 (Frankfurt). By default a Worker runs in
+  // the data center nearest the person clicking — from Mauritius that is ~230ms from the database
+  // per query, and a page makes a chain of them, so opening one document took 3-4 seconds. Placed
+  // beside the database each query is a few ms and the long hop is paid once per request. Smart
+  // Placement can't do this for a one-location shop (it only considers places the Worker already
+  // runs); an explicit hint can. Move this if the Supabase project ever changes region.
+  "placement": { "region": "aws:eu-central-1" },
   "observability": {
     "enabled": true
   }

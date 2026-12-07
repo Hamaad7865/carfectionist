@@ -119,10 +119,12 @@ export async function loadDocumentLinks(sb: Client, seeds: Row[], companies: Sho
 
 /** The whole sale one document belongs to, itself included — [] when it stands alone. */
 export async function loadSale(sb: Client, documentId: string): Promise<LinkedDoc[]> {
-  const companies = await loadCompanies(sb);
-  if (!companies.multi) return [];
-  const { data } = await sb.from("documents").select(LINK_COLUMNS).eq("id", documentId).maybeSingle();
-  if (!data) return [];
+  // Asked together: they do not depend on each other, and each is a round trip.
+  const [companies, { data }] = await Promise.all([
+    loadCompanies(sb),
+    sb.from("documents").select(LINK_COLUMNS).eq("id", documentId).maybeSingle(),
+  ]);
+  if (!companies.multi || !data) return [];
   return saleOf(await loadPool(sb, [data], companies), companies.list, documentId);
 }
 

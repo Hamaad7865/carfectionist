@@ -107,7 +107,7 @@ export default async function DocumentDetailPage({
   searchParams: Promise<{ reverseError?: string; changeError?: string }>;
 }) {
   const { id } = await params;
-  const [doc, session, sp, scheduledSends, supersededBills, checkoutBills, sale] = await Promise.all([
+  const [doc, session, sp, scheduledSends, supersededBills, checkoutBills, sale, journey] = await Promise.all([
     getDocumentDetail(id), getSessionContext(), searchParams, getScheduledSends(id),
     // A bill raised from a quotation this one replaced, that no job owns. Not
     // reachable from anywhere else on this page: it hangs off the SUPERSEDED
@@ -119,12 +119,12 @@ export default async function DocumentDetailPage({
     // The whole sale this document is part of — quote pair, invoices, credit notes. [] unless the
     // shop runs more than one company, so every Carfectionist page is unchanged.
     getSale(id),
+    // The car's journey needs only the id, so it is asked with the rest instead of after it (a
+    // credit note has none; its answer is dropped below).
+    getDealFlow({ documentId: id }),
   ]);
   if (!doc) notFound();
   if (doc.status === "draft") redirect(`/sales/${id}/edit`);
-  // The tyre centre's "Send on WhatsApp" names the company that issued THIS bill (a two-company
-  // sale has two), the same name its receipt prints. Nobody else reads it, so nobody else pays for it.
-  const shopName = session && hasDeviceWhatsAppShare(session.tenantId) && doc.docType === "invoice" && doc.number ? (await getReceipt(id))?.studioName : undefined;
   // Statements are receivables — same floor as Reports (owner/manager/accountant).
   const canStatement = !!session && ["owner", "manager", "accountant"].includes(session.role);
   // reverse_payment is owner/manager only — same floor the RPC itself enforces.
@@ -135,7 +135,7 @@ export default async function DocumentDetailPage({
 
   // A quote split per company (tyre centre): every company's quote, read in full, so the page shows
   // them side by side. Every Carfectionist document has no group and skips this.
-  const groupParts =
+  const loadGroupParts = async () =>
     doc.docType === "quote" && checkoutBills.length > 1
       ? (
           await Promise.all(
@@ -143,13 +143,20 @@ export default async function DocumentDetailPage({
           )
         ).filter((p): p is { bill: (typeof checkoutBills)[number]; doc: NonNullable<typeof doc> } => !!p.doc)
       : [];
+  // The tyre centre's "Send on WhatsApp" names the company that issued THIS bill (a two-company
+  // sale has two), the same name its receipt prints. Nobody else reads it, so nobody else pays for it.
+  const loadShopName = async () =>
+    session && hasDeviceWhatsAppShare(session.tenantId) && doc.docType === "invoice" && doc.number
+      ? (await getReceipt(id))?.studioName
+      : undefined;
+  const [groupParts, shopName] = await Promise.all([loadGroupParts(), loadShopName()]);
 
   // A visit split per company is ONE agreement (20261126000010): signing either quote accepts
   // both and opens one job, so whether it is work or goods is the visit's, not this half's.
   const visitHasService = groupParts.length > 1 ? groupParts.some((p) => p.doc.hasService) : doc.hasService;
 
   // The car's journey — quotes and invoices sit inside the same five steps.
-  const flow = doc.docType !== "credit_note" ? await getDealFlow({ documentId: id }) : null;
+  const flow = doc.docType !== "credit_note" ? journey : null;
 
   const isInvoice = doc.docType === "invoice";
   const canPay = isInvoice && (doc.status === "issued" || doc.status === "partly_paid");

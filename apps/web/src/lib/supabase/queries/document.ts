@@ -145,52 +145,53 @@ export async function getDocumentDetail(id: string): Promise<DocumentDetail | nu
   const { data: doc } = await sb.from("documents").select("*, customers(name, email, phone, points_balance)").eq("id", id).maybeSingle();
   if (!doc) return null;
 
-  const [{ data: lines }, { data: payments }, { data: bs }] = await Promise.all([
-    // products(kind) rides along so the page can tell WORK from GOODS: a quote with
-    // work on it belongs on the jobs board, a products-only one is a straight sale.
-    sb.from("document_lines").select("*, products(kind)").eq("document_id", id).order("sort_order"),
-    sb.from("payments").select("*").eq("document_id", id).order("received_at"),
-    sb.from("business_settings").select("point_value_rupees, points_enabled").limit(1).maybeSingle(),
-  ]);
-
-  // Resolve who took each payment, and which originals a mirror later undid.
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const payRows = (payments ?? []) as any[];
-  const takerIds = [...new Set(payRows.map((p) => p.received_by).filter(Boolean))] as string[];
-  const takersRes = takerIds.length ? await sb.from("app_users").select("id, display_name").in("id", takerIds) : { data: [] };
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const takerName = new Map(((takersRes.data ?? []) as any[]).map((u) => [u.id as string, u.display_name as string]));
-  const reversedIds = new Set(payRows.filter((p) => p.reverses_payment_id).map((p) => p.reverses_payment_id as string));
-
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const d: any = doc;
-  let sourceNumber: string | null = null;
-  if (d.source_document_id) {
+
+  // Everything below hangs off `doc` alone, so it is all asked at once. Every query is a network
+  // round trip to the database, and nine of them back to back were most of this page's load time.
+  // Resolve who took each payment (and which originals a mirror later undid) inside the payments
+  // branch, so the second hop never holds the others up.
+  const loadPayments = async () => {
+    const { data: payments } = await sb.from("payments").select("*").eq("document_id", id).order("received_at");
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const payRows = (payments ?? []) as any[];
+    const takerIds = [...new Set(payRows.map((p) => p.received_by).filter(Boolean))] as string[];
+    const takersRes = takerIds.length ? await sb.from("app_users").select("id, display_name").in("id", takerIds) : { data: [] };
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const takerName = new Map(((takersRes.data ?? []) as any[]).map((u) => [u.id as string, u.display_name as string]));
+    const reversedIds = new Set(payRows.filter((p) => p.reverses_payment_id).map((p) => p.reverses_payment_id as string));
+    return { payments: payRows, takerName, reversedIds };
+  };
+  const loadSourceNumber = async (): Promise<string | null> => {
+    if (!d.source_document_id) return null;
     const { data: src } = await sb.from("documents").select("number").eq("id", d.source_document_id).maybeSingle();
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    sourceNumber = (src as any)?.number ?? null;
-  }
-  let jobStatus: string | null = null;
-  let vehicle: DocumentDetail["vehicle"] = null;
-  let jobChecklist: DocumentDetail["jobChecklist"] = [];
-  if (d.job_id) {
-    const { data: job } = await sb.from("jobs").select("status, checklist, vehicles(plate, make, model)").eq("id", d.job_id).maybeSingle();
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const j = job as any;
-    jobStatus = j?.status ?? null;
-    // A many-to-one embed returns an object, but tolerate an array shape too.
-    const v = Array.isArray(j?.vehicles) ? j.vehicles[0] : j?.vehicles;
-    vehicle = v ? { plate: v.plate ?? null, make: v.make ?? null, model: v.model ?? null } : null;
-    jobChecklist = Array.isArray(j?.checklist)
+    return (src as any)?.number ?? null;
+  };
+  const loadJob = async () => {
+    let jobStatus: string | null = null;
+    let vehicle: DocumentDetail["vehicle"] = null;
+    let jobChecklist: DocumentDetail["jobChecklist"] = [];
+    if (d.job_id) {
+      const { data: job } = await sb.from("jobs").select("status, checklist, vehicles(plate, make, model)").eq("id", d.job_id).maybeSingle();
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      ? j.checklist.map((c: any) => ({ label: String(c?.label ?? ""), done: !!c?.done })).filter((c: { label: string }) => c.label)
-      : [];
-  }
+      const j = job as any;
+      jobStatus = j?.status ?? null;
+      // A many-to-one embed returns an object, but tolerate an array shape too.
+      const v = Array.isArray(j?.vehicles) ? j.vehicles[0] : j?.vehicles;
+      vehicle = v ? { plate: v.plate ?? null, make: v.make ?? null, model: v.model ?? null } : null;
+      jobChecklist = Array.isArray(j?.checklist)
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        ? j.checklist.map((c: any) => ({ label: String(c?.label ?? ""), done: !!c?.done })).filter((c: { label: string }) => c.label)
+        : [];
+    }
+    return { jobStatus, vehicle, jobChecklist };
+  };
   // Where the work went when this quote was revised. Only a live revision counts:
   // a draft one is not the price yet, and a voided one never was.
-  let revisedById: string | null = null;
-  let revisedByNumber: string | null = null;
-  if (d.doc_type === "quote") {
+  const loadRevision = async () => {
+    if (d.doc_type !== "quote") return { id: null as string | null, number: null as string | null };
     const { data: rev } = await sb
       .from("documents")
       .select("id, number")
@@ -201,41 +202,53 @@ export async function getDocumentDetail(id: string): Promise<DocumentDetail | nu
       .limit(1)
       .maybeSingle();
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    revisedById = (rev as any)?.id ?? null;
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    revisedByNumber = (rev as any)?.number ?? null;
-  }
-  let creditedById: string | null = null;
-  let creditedByNumber: string | null = null;
-  if (d.doc_type === "invoice") {
+    return { id: ((rev as any)?.id ?? null) as string | null, number: ((rev as any)?.number ?? null) as string | null };
+  };
+  const loadCreditNote = async () => {
+    if (d.doc_type !== "invoice") return { id: null as string | null, number: null as string | null };
     const { data: cn } = await sb.from("documents").select("id, number").eq("source_document_id", id).eq("doc_type", "credit_note").neq("status", "void").order("created_at", { ascending: false }).limit(1).maybeSingle();
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    creditedById = (cn as any)?.id ?? null;
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    creditedByNumber = (cn as any)?.number ?? null;
-  }
+    return { id: ((cn as any)?.id ?? null) as string | null, number: ((cn as any)?.number ?? null) as string | null };
+  };
   // Intake condition (markers + before-photos stashed on the quote). Sign the
   // private photo paths for display.
-  let intake: DocIntake | null = null;
-  if (d.intake && (Array.isArray(d.intake.markers) || Array.isArray(d.intake.photos))) {
+  const loadIntake = async (): Promise<DocIntake | null> => {
+    if (!(d.intake && (Array.isArray(d.intake.markers) || Array.isArray(d.intake.photos)))) return null;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const rawPhotos = (Array.isArray(d.intake.photos) ? d.intake.photos : []) as any[];
     const signed = await signVehiclePhotos(sb, rawPhotos.map((p) => p.path).filter(Boolean));
-    intake = {
+    return {
       markers: Array.isArray(d.intake.markers) ? d.intake.markers : [],
       photos: rawPhotos
         .filter((p) => p.path && signed[p.path])
         .map((p) => ({ path: p.path, url: signed[p.path], caption: p.caption ?? null })),
     };
-  }
-
+  };
   // Acceptance signature (drawn on the tablet; stamped by convert_quote_to_job).
-  let acceptedSignature: DocumentDetail["acceptedSignature"] = null;
-  if (d.accepted_signature?.path) {
+  const loadSignature = async (): Promise<DocumentDetail["acceptedSignature"]> => {
+    if (!d.accepted_signature?.path) return null;
     const signed = await signVehiclePhotos(sb, [d.accepted_signature.path]);
     const url = signed[d.accepted_signature.path];
-    if (url) acceptedSignature = { url, name: d.accepted_signature.name ?? null, at: d.accepted_signature.at ?? null };
-  }
+    return url ? { url, name: d.accepted_signature.name ?? null, at: d.accepted_signature.at ?? null } : null;
+  };
+
+  const [{ data: lines }, paid, { data: bs }, sourceNumber, job, revision, credit, intake, acceptedSignature] = await Promise.all([
+    // products(kind) rides along so the page can tell WORK from GOODS: a quote with
+    // work on it belongs on the jobs board, a products-only one is a straight sale.
+    sb.from("document_lines").select("*, products(kind)").eq("document_id", id).order("sort_order"),
+    loadPayments(),
+    sb.from("business_settings").select("point_value_rupees, points_enabled").limit(1).maybeSingle(),
+    loadSourceNumber(),
+    loadJob(),
+    loadRevision(),
+    loadCreditNote(),
+    loadIntake(),
+    loadSignature(),
+  ]);
+  const { payments, takerName, reversedIds } = paid;
+  const { jobStatus, vehicle, jobChecklist } = job;
+  const { id: revisedById, number: revisedByNumber } = revision;
+  const { id: creditedById, number: creditedByNumber } = credit;
 
   const totalCents = rupeesToCents(Number(d.total_incl));
   const paidCents = rupeesToCents(Number(d.amount_paid));
