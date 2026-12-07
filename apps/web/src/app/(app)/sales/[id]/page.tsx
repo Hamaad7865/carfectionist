@@ -448,7 +448,9 @@ export default async function DocumentDetailPage({
           </div>
         )}
 
-        <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-[1fr_20rem]">
+        {/* Two columns on a full page from lg. In the half-screen drawer (app/(app)/@drawer) the panel
+            is 50vw wide, so the side column only fits once the screen is 1600px+. */}
+        <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-[1fr_20rem] [[data-document-drawer]_&]:max-[1599px]:grid-cols-1">
           {groupParts.length > 1 ? (
             <QuoteGroupCards currentId={doc.id} parts={groupParts} />
           ) : (

@@ -20,7 +20,8 @@ import { formatMUR } from "@/lib/money";
 import type { DocListRow } from "@/lib/supabase/queries/documents";
 import { selectedDocumentsCsv } from "./documents-table-export";
 
-const rowHref = (row: DocListRow) => `/sales/${row.id}`;
+// A draft opens in the editor (the detail page redirects there); anything issued peeks in a drawer.
+const rowHref = (row: DocListRow) => (row.status === "draft" ? `/sales/${row.id}/edit` : `/sales/${row.id}`);
 const rowDate = (row: DocListRow) => row.issue_date ?? row.created_at.slice(0, 10);
 const rowTotalCents = (row: DocListRow) => Math.round(Number(row.total_incl) * 100);
 const numberColor = (row: DocListRow) => (row.doc_type === "quote" ? "#6f5cd9" : "#1e6fe0");

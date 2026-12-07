@@ -21,7 +21,14 @@ export async function generateMetadata(): Promise<Metadata> {
   };
 }
 
-export default async function AppLayout({ children }: { children: React.ReactNode }) {
+export default async function AppLayout({
+  children,
+  drawer,
+}: {
+  children: React.ReactNode;
+  /** The @drawer slot: a document peeking in from the right over whatever page is open. */
+  drawer: React.ReactNode;
+}) {
   const ctx = await requireSession();
   // Carfectionist's own tenants wear the host's brand; any other shop sees only its own name.
   const brand = await getShopBrand(ctx.tenantId);
@@ -40,6 +47,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       <AuthKeepalive />
       <AppShell ctx={ctx} brand={brand} fiscalYears={fiscalYears()}>
         {children}
+        {drawer}
       </AppShell>
     </>
   );
