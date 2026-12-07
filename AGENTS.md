@@ -38,6 +38,13 @@ From `apps/web/`: `npx vitest run src/<path>/<name>.test.ts(x)` for a single tes
 - PDF rendering uses the `browser` binding (Browser Rendering) — no secret needed; route returns
   graceful 503 locally without it. Email receipts use the `EMAIL` binding (needs one-time dashboard enable).
 
+## Landmines
+
+[`LANDMINES.md`](LANDMINES.md) lists the sharp edges that work today but break quietly if touched —
+currently the speed work: Worker placement (Frankfurt), the 30 s prefetch cache, the background
+document preload, the parallel document queries, and the half-screen document panel. Read the
+relevant entry before changing any of those.
+
 ## Environment
 
 - Root `.env` (gitignored, see `.env.example`): `SUPABASE_PROJECT_REF`, `SUPABASE_DB_URL`
