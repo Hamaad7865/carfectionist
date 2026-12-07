@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowUpRight, Car, Receipt, RefreshCw, Wallet } from "lucide-react";
 import { NumberFlow } from "@/components/ui/number-flow";
+import { PrintOwedButton } from "@/features/reports/PrintOwedButton";
 import { TcCard } from "@/components/tyrecentre/TcCard";
 import { TcBadge } from "@/components/tyrecentre/TcBadge";
 import { Segmented } from "@/components/tyrecentre/primitives";
@@ -66,12 +67,15 @@ export function TodayStrip({
   collected,
   bays,
   owed,
+  canPrintOwed = false,
 }: {
   companies: OvCompany[];
   today: TodayCompany[] | null;
   collected: Collected | null;
   bays: Record<BayTab, BayRow[]> | null;
   owed: { cents: number; count: number; oldestDays: number | null } | null;
+  /** Show the "print who owes" button on the Money owed card (accounting roles only). */
+  canPrintOwed?: boolean;
 }) {
   const ready = bays?.onsite.filter((r) => r.status.tone === "attention").length ?? 0;
   const onsite = bays?.onsite.length ?? 0;
@@ -157,7 +161,8 @@ export function TodayStrip({
         head={
           <>
             <Receipt className="size-3.5 shrink-0 text-tc-body" />
-            Money owed
+            <span className="min-w-0 flex-1 truncate">Money owed</span>
+            {canPrintOwed && <PrintOwedButton compact className="-my-1.5 h-7 min-w-0 rounded-full" />}
           </>
         }
         value={owed ? <NumberFlow value={rupees(owed.cents)} prefix="Rs " format={WHOLE} locales="en-US" /> : "—"}

@@ -2,7 +2,8 @@ import Link from "next/link";
 import { ReceiptText, Banknote, Clock, FileText, Package, Users, MapPin, Wrench } from "lucide-react";
 import { getDashboard } from "@/lib/supabase/queries/dashboard";
 import { getSessionContext } from "@/lib/auth/session";
-import { isTyreShop } from "@/lib/auth/roles";
+import { isTyreShop, canViewReconciliation } from "@/lib/auth/roles";
+import { PrintOwedButton } from "@/features/reports/PrintOwedButton";
 import { StatusPill } from "@/components/ui/StatusPill";
 import { formatMUR } from "@/lib/money";
 import { ResponsiveSalesPerformanceChart } from "@/features/dashboard/SalesPerformanceChart";
@@ -63,11 +64,14 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
 
   return (
     <div className="flex flex-col gap-4 p-4 sm:p-6">
-      <div>
-        <h2 className="font-display text-[22px] font-extrabold text-ink-strong">
-          Welcome back{name ? `, ${name}` : ""}
-        </h2>
-        <p className="mt-0.5 text-[13.5px] font-medium text-muted">Live figures below read straight from the database through row-level security.</p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 className="font-display text-[22px] font-extrabold text-ink-strong">
+            Welcome back{name ? `, ${name}` : ""}
+          </h2>
+          <p className="mt-0.5 text-[13.5px] font-medium text-muted">Live figures below read straight from the database through row-level security.</p>
+        </div>
+        {session && canViewReconciliation(session.role, session.modules, session.tenantId) && <PrintOwedButton />}
       </div>
 
       {/* KPIs */}

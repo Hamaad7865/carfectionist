@@ -1,5 +1,7 @@
 import { Suspense } from "react";
 import { getTyreOverview } from "@/lib/supabase/queries/tyrecentre-overview";
+import { getSessionContext } from "@/lib/auth/session";
+import { canViewReconciliation } from "@/lib/auth/roles";
 import { muDateTime, muNow } from "@/lib/mu-date";
 import { BaysCard, RefreshButton, SalesCard, TodayStrip } from "./overview/OverviewClient";
 import { NeedsCard, OverviewSkeleton, TopSellersCard } from "./overview/OverviewCards";
@@ -16,15 +18,16 @@ function nowLine(nowMs: number): string {
 }
 
 async function OverviewBody() {
-  const o = await getTyreOverview();
+  const [o, session] = await Promise.all([getTyreOverview(), getSessionContext()]);
   const month = MONTHS[muNow(o.nowMs).getUTCMonth()];
+  const canPrintOwed = !!session && canViewReconciliation(session.role, session.modules, session.tenantId);
   return (
     <>
       <div className="-mt-1 font-mono text-[12px] text-tc-muted">
         {nowLine(o.nowMs)}
         {o.tillOpenedAt ? ` · till open since ${muDateTime(o.tillOpenedAt).slice(11)}` : " · till closed"}
       </div>
-      <TodayStrip companies={o.companies} today={o.today} collected={o.collected} bays={o.bays} owed={o.owed} />
+      <TodayStrip companies={o.companies} today={o.today} collected={o.collected} bays={o.bays} owed={o.owed} canPrintOwed={canPrintOwed} />
       <SalesCard companies={o.companies} sales={o.sales} />
       <div className="grid grid-cols-1 items-start gap-3.5 xl:grid-cols-[minmax(0,1fr)_330px]">
         <div className="flex min-w-0 flex-col gap-3.5">

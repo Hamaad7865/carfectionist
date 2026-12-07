@@ -105,6 +105,16 @@ export function hasModule(role: Role, override: string[] | null | undefined, hre
   return effectiveModules(role, override).includes(href);
 }
 
+/** Who may see what customers owe the shop: the Reconciliation role floor, the user's module
+ *  access, and a shop that offers it. Gates the printable "who owes" list and every button for it. */
+export function canViewReconciliation(role: Role, override: string[] | null | undefined, tenantId: string): boolean {
+  return (
+    (["owner", "manager", "accountant"] as Role[]).includes(role) &&
+    hasModule(role, override, "/reconciliation") &&
+    !hiddenModulesFor(tenantId).includes("/reconciliation")
+  );
+}
+
 export function navForUser(role: Role, override: string[] | null | undefined): NavItem[] {
   const allowed = new Set(effectiveModules(role, override));
   return NAV.filter((item) => allowed.has(item.href));

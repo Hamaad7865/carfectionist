@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { effectiveModules, hasModule, navForUser, defaultModulesForRole, TOGGLEABLE_MODULES, groupNav, NAV, NAV_GROUPS, hiddenModulesFor, hasWhatsApp, hasDeviceWhatsAppShare, isTyreShop } from "./roles";
+import { effectiveModules, hasModule, navForUser, defaultModulesForRole, TOGGLEABLE_MODULES, groupNav, NAV, NAV_GROUPS, hiddenModulesFor, hasWhatsApp, hasDeviceWhatsAppShare, isTyreShop, canViewReconciliation } from "./roles";
 
 describe("per-user module access", () => {
   it("owner is always full-access, regardless of override", () => {
@@ -55,6 +55,16 @@ describe("per-user module access", () => {
 
   it("offers Reconciliation in the per-user module toggles", () => {
     expect(TOGGLEABLE_MODULES.some((m) => m.href === "/reconciliation")).toBe(true);
+  });
+
+  it("lets only the accounting roles with the module print who owes what", () => {
+    const studio = "11111111-1111-4111-8111-000000000001";
+    const tyres = "1f060b86-ad63-4dc7-93fb-a1fdfae18b27";
+    expect(canViewReconciliation("owner", null, studio)).toBe(true);
+    expect(canViewReconciliation("accountant", null, tyres)).toBe(true);
+    expect(canViewReconciliation("manager", ["/reports"], studio)).toBe(false);
+    // An override that names the module does not lift the role floor.
+    expect(canViewReconciliation("cashier", ["/reconciliation"], studio)).toBe(false);
   });
 });
 

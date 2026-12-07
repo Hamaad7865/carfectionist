@@ -9,6 +9,7 @@ import {
   getOverpaidInvoices,
 } from "@/lib/supabase/queries/reconciliation";
 import { StatementSendButton } from "@/features/reports/StatementSendButton";
+import { PrintOwedButton } from "@/features/reports/PrintOwedButton";
 import { muToday } from "@/lib/mu-date";
 import { formatMUR } from "@/lib/money";
 import { btn } from "@/components/ui/button";
@@ -81,6 +82,8 @@ export default async function ReconciliationPage({
             </Link>
           )}
         </form>
+        {/* Prints the list as it's searched: a name filter narrows the sheet too. */}
+        {tab === "owed" && <PrintOwedButton query={q} />}
       </div>
 
       {tab === "owed" ? (
