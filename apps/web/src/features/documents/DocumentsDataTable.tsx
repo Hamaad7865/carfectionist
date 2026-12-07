@@ -1,8 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useCallback, useMemo } from "react";
+import { useRouter, usePathname } from "next/navigation";
+import { useCallback, useEffect, useMemo } from "react";
+import { PrefetchKind } from "next/dist/client/components/router-reducer/router-reducer-types";
 import { ChevronRight, MessageSquareText } from "lucide-react";
 import {
   DataTable,
@@ -16,6 +17,7 @@ import { StatusPill } from "@/components/ui/StatusPill";
 import { RowSendButton } from "@/features/documents/RowSendButton";
 import { LinkedDocChips } from "@/features/documents/LinkedDocs";
 import { BulkDeleteDrafts } from "./BulkDeleteDrafts";
+import { createIntentPrefetcher, type IntentPrefetcher } from "./intent-prefetch";
 import { formatMUR } from "@/lib/money";
 import type { DocListRow } from "@/lib/supabase/queries/documents";
 import { selectedDocumentsCsv } from "./documents-table-export";
@@ -141,6 +143,28 @@ function DocumentsSummary({ count, totalCents }: { count: number; totalCents: nu
   );
 }
 
+/** A slow or metered connection is not worth spending speculative renders on. */
+function worthWarming(): boolean {
+  const c = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
+  return !(c?.saveData || c?.effectiveType === "slow-2g" || c?.effectiveType === "2g");
+}
+
+/** Once the list is up, quietly fetch the issued documents it is showing (top first), so opening
+ *  one is instant. Follows paging, search and sorting; pauses while a document is open. */
+function WarmVisibleDocuments({ intent }: { intent: IntentPrefetcher }) {
+  const { paginatedData } = useDataTable<DocListRow>();
+  const pathname = usePathname();
+  const key = paginatedData.filter((r) => r.status !== "draft").map(rowHref).join(",");
+  const onList = pathname === "/sales";
+
+  useEffect(() => {
+    if (!key || !onList || !worthWarming()) return;
+    intent.queue(key.split(","));
+    return intent.stopQueue;
+  }, [intent, key, onList]);
+  return null;
+}
+
 function downloadSelected(rows: DocListRow[], selectedIds: string[]) {
   const blob = new Blob([selectedDocumentsCsv(rows, selectedIds)], {
     type: "text/csv;charset=utf-8",
@@ -168,6 +192,22 @@ export function DocumentsDataTable({
 }) {
   const router = useRouter();
   const openRow = useCallback((row: DocListRow) => router.push(rowHref(row)), [router]);
+  // Rest the pointer on an issued document and its page is fetched before the click (drafts open
+  // the editor, which is not worth a speculative render).
+  const intent = useMemo(
+    () => createIntentPrefetcher((href) => router.prefetch(href, { kind: PrefetchKind.FULL })),
+    [router],
+  );
+  const onRowIntent = useCallback(
+    (row: DocListRow | null, press: boolean) => {
+      if (!row || row.status === "draft") return intent.cancel();
+      if (press) intent.now(rowHref(row));
+      else intent.soon(rowHref(row));
+    },
+    [intent],
+  );
+  useEffect(() => intent.cancel, [intent]);
+  useEffect(() => intent.stopQueue, [intent]);
 
   const columns = useMemo<ColumnDef<DocListRow>[]>(
     () => [
@@ -269,6 +309,7 @@ export function DocumentsDataTable({
       getSearchText={searchText}
       defaultPageSize={25}
       onRowClick={openRow}
+      onRowIntent={onRowIntent}
       renderCard={(row) => <DocumentCard row={row} />}
     >
       <DataTableToolbar
@@ -290,6 +331,7 @@ export function DocumentsDataTable({
         pageSizeOptions={[25, 50, 100, 200]}
         summary={<DocumentsSummary count={count} totalCents={totalCents} />}
       />
+      <WarmVisibleDocuments intent={intent} />
     </DataTable>
   );
 }

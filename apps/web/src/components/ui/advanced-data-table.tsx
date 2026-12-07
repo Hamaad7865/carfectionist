@@ -80,6 +80,9 @@ interface DataTableContextValue<T = DataTableRecord> {
   totalFilteredCount: number;
   paginatedData: T[];
   onRowClick?: (row: T) => void;
+  /** The pointer rests on / leaves / presses a row — for warming whatever a click will open. `row`
+   *  is null on leave; `press` is true on pointer-down. */
+  onRowIntent?: (row: T | null, press: boolean) => void;
   renderCard?: (row: T) => React.ReactNode;
 }
 
@@ -313,6 +316,7 @@ export function DataTableContent({
     isIndeterminate,
     viewMode,
     onRowClick,
+    onRowIntent,
     renderCard,
     searchTerm,
     setSearchTerm,
@@ -356,6 +360,9 @@ export function DataTableContent({
             <div
               key={rowId}
               onClick={(e) => rowClickTarget(e) && onRowClick?.(row)}
+              onPointerEnter={() => onRowIntent?.(row, false)}
+              onPointerLeave={() => onRowIntent?.(null, false)}
+              onPointerDown={() => onRowIntent?.(row, true)}
               className={cn(
                 "flex items-start gap-3 rounded-xl border border-line bg-card p-3 transition-colors",
                 onRowClick && "cursor-pointer hover:bg-sub",
@@ -467,6 +474,9 @@ export function DataTableContent({
               <tr
                 key={rowId}
                 onClick={(e) => rowClickTarget(e) && onRowClick?.(row)}
+                onPointerEnter={() => onRowIntent?.(row, false)}
+                onPointerLeave={() => onRowIntent?.(null, false)}
+                onPointerDown={() => onRowIntent?.(row, true)}
                 className={cn(
                   "border-b border-line transition-colors hover:bg-sub",
                   onRowClick && "cursor-pointer",
@@ -597,6 +607,8 @@ export interface DataTableProps<T = unknown> {
   defaultPageSize?: number;
   defaultViewMode?: DataTableViewMode;
   onRowClick?: (row: T) => void;
+  /** The pointer rests on / leaves / presses a row — for warming whatever a click will open. */
+  onRowIntent?: (row: T | null, press: boolean) => void;
   /** Card-view body; the checkbox and click handling are supplied by the table. */
   renderCard?: (row: T) => React.ReactNode;
   className?: string;
@@ -611,6 +623,7 @@ export function DataTable<T = unknown>({
   defaultPageSize = 10,
   defaultViewMode = "auto",
   onRowClick,
+  onRowIntent,
   renderCard,
   className,
   children,
@@ -739,6 +752,7 @@ export function DataTable<T = unknown>({
     totalFilteredCount,
     paginatedData,
     onRowClick,
+    onRowIntent,
     renderCard,
   };
 

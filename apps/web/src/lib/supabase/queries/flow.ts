@@ -21,31 +21,60 @@ export async function getDealFlow(input: { documentId?: string; jobId?: string }
   const sb = await createClient();
 
   const DOC_COLS = "id, doc_type, status, number, created_at, issued_at, intake, job_id, source_document_id, accepted_signature, vehicle_id, amount_paid, total_incl";
-  let anchorDoc: any = null;
-  let job: any = null;
-
-  if (input.documentId) {
-    const { data } = await sb.from("documents").select(DOC_COLS).eq("id", input.documentId).maybeSingle();
-    anchorDoc = data;
-    if (!anchorDoc) return null;
-  }
-
   const JOB_COLS = "id, status, created_at, scheduled_at, started_at, ready_at, delivered_at, source_quote_id, damage_markers, vehicle_id";
+
+  // Every read here is a network round trip, and the chain below used to run them one after
+  // another — six or seven in a row. Whatever can be asked before an earlier answer arrives is
+  // asked with it; the rules for what counts are unchanged (see flow.test.ts).
+  const docById = async (id: string): Promise<any> =>
+    (await sb.from("documents").select(DOC_COLS).eq("id", id).maybeSingle()).data ?? null;
+  const jobById = async (id: string): Promise<any> =>
+    (await sb.from("jobs").select(JOB_COLS).eq("id", id).maybeSingle()).data ?? null;
+  const latestLiveInvoice = async (column: "job_id" | "source_document_id", id: string): Promise<any> => {
+    const { data } = await sb
+      .from("documents")
+      .select(DOC_COLS)
+      .eq(column, id)
+      .eq("doc_type", "invoice")
+      .neq("status", "void")
+      .order("created_at", { ascending: false })
+      .limit(1);
+    return (data ?? [])[0] ?? null;
+  };
+  const certificateOf = async (jobId: string): Promise<any> => {
+    const { data } = await sb
+      .from("certificates")
+      .select("id, number, applied_at, expires_at")
+      .eq("job_id", jobId)
+      .order("applied_at", { ascending: false })
+      .limit(1);
+    return (data ?? [])[0] ?? null;
+  };
+  const plateOf = async (vehicleId: string): Promise<string | null> =>
+    ((await sb.from("vehicles").select("plate").eq("id", vehicleId).maybeSingle()).data as any)?.plate ?? null;
+
+  const [anchorDoc, anchorJob] = await Promise.all([
+    input.documentId ? docById(input.documentId) : Promise.resolve(null),
+    input.jobId ? jobById(input.jobId) : Promise.resolve(null),
+  ]);
+  if (input.documentId && !anchorDoc) return null;
+  if (input.jobId && !anchorJob) return null;
+
+  // The job's id is often known from the document before the job itself is read, so what hangs
+  // off the job is asked while the job is still on its way. Those answers count only if the job
+  // turns out to be there (an unreadable job has no invoice or certificate of its own).
+  const jobIdHint: string | null = anchorJob?.id ?? anchorDoc?.job_id ?? null;
+  const anchorIsQuote = anchorDoc?.doc_type === "quote";
+  const anchorIsInvoice = anchorDoc?.doc_type === "invoice";
+
   // How many job cards this quotation produced. A visit that brought three cars produced
   // three, and the strip must say so rather than name one of them silently.
   let siblingJobs = 0;
-  if (input.jobId) {
-    const { data } = await sb.from("jobs").select(JOB_COLS).eq("id", input.jobId).maybeSingle();
-    job = data;
-    if (!job) return null;
-  }
-
-  // Resolve the JOB from a document anchor.
-  if (!job && anchorDoc) {
-    if (anchorDoc.job_id) {
-      const { data } = await sb.from("jobs").select(JOB_COLS).eq("id", anchorDoc.job_id).maybeSingle();
-      job = data;
-    } else if (anchorDoc.doc_type === "quote") {
+  const resolveJob = async (): Promise<any> => {
+    if (anchorJob) return anchorJob;
+    if (!anchorDoc) return null;
+    if (anchorDoc.job_id) return jobById(anchorDoc.job_id);
+    if (anchorIsQuote) {
       // NOT maybeSingle: a quotation covering three cars produced three job cards, and
       // asking for one row back returned an error — the strip then showed no job at all
       // on exactly the documents that had the most work behind them. The first card is
@@ -56,67 +85,53 @@ export async function getDealFlow(input: { documentId?: string; jobId?: string }
         .eq("source_quote_id", anchorDoc.id)
         .order("created_at", { ascending: true });
       siblingJobs = (data ?? []).length;
-      job = (data ?? [])[0] ?? null;
+      return (data ?? [])[0] ?? null;
     }
-  }
+    return null;
+  };
+
+  const [job, quoteOfInvoice, invoiceOfJob, invoiceOfQuote, certOfJob] = await Promise.all([
+    resolveJob(),
+    // An invoice anchor names the quote it was raised from.
+    anchorIsInvoice && anchorDoc.source_document_id ? docById(anchorDoc.source_document_id) : Promise.resolve(null),
+    !anchorIsInvoice && jobIdHint ? latestLiveInvoice("job_id", jobIdHint) : Promise.resolve(null),
+    anchorIsQuote ? latestLiveInvoice("source_document_id", anchorDoc.id) : Promise.resolve(null),
+    jobIdHint ? certificateOf(jobIdHint) : Promise.resolve(null),
+  ]);
+  const jobIsHinted = !!job && job.id === jobIdHint;
 
   // Resolve the QUOTE.
-  let quote: any = anchorDoc?.doc_type === "quote" ? anchorDoc : null;
+  let quote: any = anchorIsQuote ? anchorDoc : null;
   if (!quote) {
-    const quoteId =
-      job?.source_quote_id ??
-      (anchorDoc?.doc_type === "invoice" && anchorDoc.source_document_id ? anchorDoc.source_document_id : null);
+    const quoteId = job?.source_quote_id ?? (anchorIsInvoice && anchorDoc.source_document_id ? anchorDoc.source_document_id : null);
     if (quoteId) {
-      const { data } = await sb.from("documents").select(DOC_COLS).eq("id", quoteId).maybeSingle();
-      if (data && (data as any).doc_type === "quote") quote = data;
+      const data = quoteId === anchorDoc?.source_document_id && anchorIsInvoice ? quoteOfInvoice : await docById(quoteId);
+      if (data && data.doc_type === "quote") quote = data;
     }
   }
 
-  // Resolve the INVOICE (latest live one on the job, or the converted one).
-  let invoice: any = anchorDoc?.doc_type === "invoice" ? anchorDoc : null;
-  if (!invoice && job) {
-    const { data } = await sb
-      .from("documents")
-      .select(DOC_COLS)
-      .eq("job_id", job.id)
-      .eq("doc_type", "invoice")
-      .neq("status", "void")
-      .order("created_at", { ascending: false })
-      .limit(1);
-    invoice = (data ?? [])[0] ?? null;
-  }
-  if (!invoice && quote) {
-    const { data } = await sb
-      .from("documents")
-      .select(DOC_COLS)
-      .eq("source_document_id", quote.id)
-      .eq("doc_type", "invoice")
-      .neq("status", "void")
-      .order("created_at", { ascending: false })
-      .limit(1);
-    invoice = (data ?? [])[0] ?? null;
-  }
-
-  // Certificate — for ceramic work the journey ends here, not at the invoice.
-  // certificates.job_id → jobs is a single FK (no embed ambiguity).
-  let cert: any = null;
-  if (job) {
-    const { data } = await sb
-      .from("certificates")
-      .select("id, number, applied_at, expires_at")
-      .eq("job_id", job.id)
-      .order("applied_at", { ascending: false })
-      .limit(1);
-    cert = (data ?? [])[0] ?? null;
-  }
+  // What still depends on the quote or the job: the invoice, the certificate and the plate. A
+  // plate that the job or the quote already names does not wait for the invoice.
+  const vehicleIdEarly = job?.vehicle_id ?? quote?.vehicle_id ?? null;
+  const resolveInvoice = async (): Promise<any> => {
+    // Resolve the INVOICE (latest live one on the job, or the converted one).
+    if (anchorIsInvoice) return anchorDoc;
+    let invoice: any = null;
+    if (job) invoice = jobIsHinted && !anchorIsInvoice ? invoiceOfJob : await latestLiveInvoice("job_id", job.id);
+    if (!invoice && quote) invoice = quote.id === anchorDoc?.id && anchorIsQuote ? invoiceOfQuote : await latestLiveInvoice("source_document_id", quote.id);
+    return invoice;
+  };
+  const [invoice, cert, plateEarly] = await Promise.all([
+    resolveInvoice(),
+    // Certificate — for ceramic work the journey ends here, not at the invoice.
+    // certificates.job_id → jobs is a single FK (no embed ambiguity).
+    job ? (jobIsHinted ? certOfJob : certificateOf(job.id)) : Promise.resolve(null),
+    vehicleIdEarly ? plateOf(vehicleIdEarly) : Promise.resolve(null),
+  ]);
 
   // Plate — the car this whole flow is about.
-  const vehicleId = job?.vehicle_id ?? quote?.vehicle_id ?? invoice?.vehicle_id ?? null;
-  let plate: string | null = null;
-  if (vehicleId) {
-    const { data } = await sb.from("vehicles").select("plate").eq("id", vehicleId).maybeSingle();
-    plate = (data as any)?.plate ?? null;
-  }
+  const vehicleId = vehicleIdEarly ?? invoice?.vehicle_id ?? null;
+  const plate: string | null = vehicleIdEarly ? plateEarly : vehicleId ? await plateOf(vehicleId) : null;
 
   // ── Assemble the five steps ────────────────────────────────────────────────
   const intakeObj = quote?.intake ?? null;

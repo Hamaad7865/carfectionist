@@ -1,0 +1,194 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`getDealFlow > anchored on a job 1`] = `
+"
+intake | todo | - | Walk-in / no intake | -
+quote | done | 2026-12-01 14:00 | Q1 | /sales/q1
+sign | done | - | Accepted (no signature) | /sales/q1
+job | current | 2026-12-01 14:00 | In progress · AB 12 | /jobs/j1
+invoice | done | 2026-12-01 14:00 | I1 · Awaiting payment | /sales/i1
+certificate | done | 2026-12-03 | CERT-1 | /certificates
+"
+`;
+
+exports[`getDealFlow > anchored on a job with no quote or invoice 1`] = `
+"
+intake | todo | - | Walk-in / no intake | -
+quote | todo | - | - | -
+sign | done | - | Accepted (no signature) | -
+job | current | 2026-12-01 14:00 | In progress · LONE | /jobs/j1
+invoice | todo | - | - | -
+"
+`;
+
+exports[`getDealFlow > declined quote 1`] = `
+"
+intake | todo | - | Walk-in / no intake | -
+quote | done | 2026-12-01 14:00 | Q1 | /sales/q1
+sign | declined | - | Declined | /sales/q1
+job | todo | - | - | -
+invoice | todo | - | - | -
+"
+`;
+
+exports[`getDealFlow > delivered job and a paid invoice 1`] = `
+"
+intake | todo | - | Walk-in / no intake | -
+quote | done | 2026-12-01 14:00 | Q1 | /sales/q1
+sign | done | - | Accepted (no signature) | /sales/q1
+job | done | 2026-12-06 13:00 | Delivered | /jobs/j1
+invoice | done | 2026-12-01 14:00 | I1 · Paid | /sales/i1
+"
+`;
+
+exports[`getDealFlow > document pointing at a job that cannot be read: its invoice is not borrowed 1`] = `
+"
+intake | current | - | Walk-in / no intake | -
+quote | done | 2026-12-01 14:00 | Q1 | /sales/q1
+sign | todo | - | Awaiting client | /sales/q1
+job | todo | - | - | -
+invoice | todo | - | - | -
+"
+`;
+
+exports[`getDealFlow > goods-only quote (intake and job steps drop out) 1`] = `
+"
+quote | done | 2026-12-01 14:00 | Q1 | /sales/q1
+sign | current | - | Awaiting client | /sales/q1
+invoice | todo | - | - | -
+"
+`;
+
+exports[`getDealFlow > invoice raised from a quote, no job 1`] = `
+"
+intake | todo | - | Walk-in / no intake | -
+quote | done | 2026-12-01 14:00 | Q1 | /sales/q1
+sign | todo | - | Awaiting client | /sales/q1
+job | todo | - | - | -
+invoice | done | 2026-12-01 14:00 | I1 · Awaiting payment | /sales/i1
+"
+`;
+
+exports[`getDealFlow > invoice raised from a quote, with the job on the invoice 1`] = `
+"
+intake | todo | - | Walk-in / no intake | -
+quote | done | 2026-12-01 14:00 | Q1 | /sales/q1
+sign | done | - | Accepted (no signature) | /sales/q1
+job | current | 2026-12-01 14:00 | In progress · AB 12 | /jobs/j1
+invoice | done | 2026-12-01 14:00 | I1 · Awaiting payment | /sales/i1
+certificate | done | 2026-12-03 | CERT-1 | /certificates
+"
+`;
+
+exports[`getDealFlow > invoice whose source is another invoice (a copy, not a quote) 1`] = `
+"
+intake | todo | - | Walk-in / no intake | -
+quote | todo | - | - | -
+sign | todo | - | - | -
+job | todo | - | - | -
+invoice | done | 2026-12-01 14:00 | I1 · Awaiting payment | /sales/i1
+"
+`;
+
+exports[`getDealFlow > plate falls back to the invoice's vehicle 1`] = `
+"
+intake | todo | - | Walk-in / no intake | -
+quote | done | 2026-12-01 14:00 | Q1 | /sales/q1
+sign | todo | - | Awaiting client | /sales/q1
+job | todo | - | INV 2 | -
+invoice | done | 2026-12-01 14:00 | I1 · Awaiting payment | /sales/i1
+"
+`;
+
+exports[`getDealFlow > quote converted to an invoice with no job 1`] = `
+"
+intake | todo | - | Walk-in / no intake | -
+quote | done | 2026-12-01 14:00 | Q1 | /sales/q1
+sign | todo | - | Awaiting client | /sales/q1
+job | todo | - | XY 99 | -
+invoice | done | 2026-12-01 14:00 | I1 · Paid | /sales/i1
+"
+`;
+
+exports[`getDealFlow > quote that produced three job cards 1`] = `
+"
+intake | todo | - | Walk-in / no intake | -
+quote | done | 2026-12-01 14:00 | Q1 | /sales/q1
+sign | done | - | Accepted (no signature) | /sales/q1
+job | current | 2026-12-01 14:00 | In progress · 3 cards, one per car | /jobs/j1
+invoice | todo | - | - | -
+"
+`;
+
+exports[`getDealFlow > quote whose job is found through source_quote_id 1`] = `
+"
+intake | todo | - | Walk-in / no intake | -
+quote | done | 2026-12-01 14:00 | Q1 | /sales/q1
+sign | done | - | Accepted (no signature) | /sales/q1
+job | current | 2026-12-01 14:00 | In progress · AB 12 | /jobs/j1
+invoice | todo | - | - | -
+"
+`;
+
+exports[`getDealFlow > quote with a job, its invoice, a certificate and a plate 1`] = `
+"
+intake | todo | - | Walk-in / no intake | -
+quote | done | 2026-12-01 14:00 | Q1 | /sales/q1
+sign | done | - | Accepted (no signature) | /sales/q1
+job | current | 2026-12-01 14:00 | In progress · 1727 JZ 19 | /jobs/j1
+invoice | done | 2026-12-01 14:00 | I1 · Awaiting payment | /sales/i1
+certificate | done | 2026-12-03 | CERT-1 · valid to 2027-12-03 | /certificates
+"
+`;
+
+exports[`getDealFlow > quote with two invoices, one void: the live one is used 1`] = `
+"
+intake | todo | - | Walk-in / no intake | -
+quote | done | 2026-12-01 14:00 | Q1 | /sales/q1
+sign | todo | - | Awaiting client | /sales/q1
+job | todo | - | - | -
+invoice | done | 2026-12-01 14:00 | I2 · Awaiting payment | /sales/i2
+"
+`;
+
+exports[`getDealFlow > service quote with nothing else 1`] = `
+"
+intake | current | - | Walk-in / no intake | -
+quote | done | 2026-12-01 14:00 | Q1 | /sales/q1
+sign | todo | - | Awaiting client | /sales/q1
+job | todo | - | - | -
+invoice | todo | - | - | -
+"
+`;
+
+exports[`getDealFlow > standalone invoice (counter sale) 1`] = `
+"
+quote | todo | - | - | -
+sign | todo | - | - | -
+invoice | done | 2026-12-01 14:00 | I1 · Awaiting payment | /sales/i1
+"
+`;
+
+exports[`getDealFlow > the job's car wins over the quote's 1`] = `
+"
+intake | todo | - | Walk-in / no intake | -
+quote | done | 2026-12-01 14:00 | Q1 | /sales/q1
+sign | done | - | Accepted (no signature) | /sales/q1
+job | current | 2026-12-01 14:00 | In progress · JOB CAR | /jobs/j1
+invoice | todo | - | - | -
+"
+`;
+
+exports[`getDealFlow > the job's quote differs from the invoice's source 1`] = `
+"
+intake | todo | - | Walk-in / no intake | -
+quote | done | 2026-12-01 14:00 | Q-B | /sales/qB
+sign | done | - | Accepted (no signature) | /sales/qB
+job | current | 2026-12-01 14:00 | In progress | /jobs/j1
+invoice | done | 2026-12-01 14:00 | I1 · Awaiting payment | /sales/i1
+"
+`;
+
+exports[`getDealFlow > unknown document 1`] = `"null"`;
+
+exports[`getDealFlow > unknown job 1`] = `"null"`;
