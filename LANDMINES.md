@@ -139,8 +139,13 @@ The half-screen panel that opens when you click a document is a Next.js intercep
 `app/(app)/@drawer/(.)sales/[id]/…` + `features/documents/DocumentDrawer.tsx`. A refresh, a shared
 link or a new tab still gets the normal full page (`app/(app)/sales/[id]/page.tsx`, the same code).
 
-- **`[id]` also matches `/sales/new` and `/sales/counter`.** The drawer layout returns `null` unless
-  the id is a UUID. Remove that guard and "New document" opens an empty panel.
+- **`[id]` also matches `/sales/new` and `/sales/counter`.** Next's interception rewrite runs before
+  the filesystem, so an in-app click on "New document" (or the tyre-centre "New sale") is intercepted
+  too — and an intercepted click only fills the `@drawer` slot, leaving the page underneath as it
+  was. The drawer layout therefore renders `LoadFullPage` for any non-UUID id, which does a full load
+  of that URL (full loads are never intercepted). Returning `null` there instead made the button look
+  dead until a refresh (shipped once, Dec 2026). The drawer page also skips the document reads for a
+  non-UUID id.
 - **The drawer sits outside `sales/layout.tsx`**, so the Sales-module gate (`requireModule("/sales")`)
   is repeated in the drawer layout. Keep both.
 - **It must render inside `AppShell`** (`(app)/layout.tsx` passes `{children}{drawer}`) — both shells
