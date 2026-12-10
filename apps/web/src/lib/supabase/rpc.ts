@@ -490,6 +490,34 @@ export const receiveTransfer = (sb: Client, id: string, lines: { line_id: string
 export const receivePurchaseOrder = (sb: Client, id: string, location: string | null, lines: { line_id: string; qty: number }[]) =>
   callRpc<{ id: string }>(sb, "receive_purchase_order", { p_id: id, p_location: location, p_lines: lines });
 
+export interface SupplierInvoiceConfirmationLine {
+  line_id: string;
+  product_id: string | null;
+  apply_cost: boolean;
+}
+
+export interface ConfirmedSupplierInvoice {
+  id: string;
+  supplier_id: string;
+  expense_id: string;
+  status: "confirmed";
+  confirmed_at: string;
+}
+
+/** Review is durable before this seam is crossed. The RPC re-reads every cost and
+ * performs aliases, history, product costs, and the due expense in one transaction. */
+export const confirmSupplierInvoice = (
+  sb: Client,
+  invoiceId: string,
+  supplierId: string,
+  lines: SupplierInvoiceConfirmationLine[],
+) =>
+  callRpc<ConfirmedSupplierInvoice>(sb, "confirm_supplier_invoice", {
+    p_invoice_id: invoiceId,
+    p_supplier_id: supplierId,
+    p_lines: lines,
+  });
+
 // ── Point of Sale module (migration 20260711000004) ──────────────────────────
 export interface DeviceRow {
   id: string;

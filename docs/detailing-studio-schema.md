@@ -384,6 +384,33 @@ default 0`, `status text not null default 'due' check (status in ('paid','due'))
 `receipt_path text`, `created_by`. Indexes `(tenant_id, expense_date)`,
 `(tenant_id, status)`.
 
+### supplier_invoices `(upd)` + supplier_invoice_lines
+Migration `20261210000010` adds the supplier-proof review seam. `supplier_invoices`
+stores the private-bucket `file_paths`, extraction status
+(`processing | needs_review | confirmed | rejected | failed | discarded`), document
+type, reviewed invoice header, raw extraction/warnings JSON, Gemini engine/model, a
+linked `expense_id`, and created/confirmed actor timestamps. A partial unique key
+enforces confirmed supplier + invoice-number uniqueness. Permanent proof lives in the
+private `supplier-invoices` bucket (15 MB; images and PDF) under the tenant folder.
+
+`supplier_invoice_lines` stores the extraction's description/SKU, quantities, the
+VAT-exclusive numeric(12,4) unit cost, numeric(12,2) line total, optional catalogue
+match/confidence/previous cost, and the explicit `apply_cost` review choice. The
+confirming owner/manager records a due `expenses` row, inserts one cost-history row
+per selected line, updates only the selected `products.cost_price`, and never writes a
+stock movement.
+
+### supplier_product_aliases `(upd)` + product_cost_history (append-only)
+Supplier aliases bind a normalized description / supplier SKU to one product and are
+learned atomically when an invoice is confirmed. `product_cost_history` stores
+`old_cost`, `new_cost`, supplier, `source_type`
+(`supplier_invoice | purchase_order | manual`), polymorphic `source_id`, approver and
+timestamp. Update/delete is forbidden by `app.forbid_mutation()`. Supplier-invoice
+history reads link back to the private proof through the source invoice id.
+
+`business_settings.supplier_invoice_target_margin_pct` is the tenant's gross-margin
+floor for review suggestions; it defaults to 30%.
+
 ### certificates
 `number text not null` (app-assigned `CERT-…`, **not** the fiscal seam),
 `customer_id references customers(id)`, `vehicle_id references vehicles(id)`,

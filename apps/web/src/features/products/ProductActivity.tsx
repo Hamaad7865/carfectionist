@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { getProductActivityAction } from "./actions";
 import { toActivityView, type ActivityRow, type ActivityView } from "./activity";
+import { ProductCostHistory } from "@/features/supplier-invoices/ProductCostHistory";
 
 const TONE: Record<ActivityView["tone"], string> = {
   out: "text-rose",
@@ -99,6 +100,7 @@ export function ProductActivity({ productId, open }: { productId: string; open: 
             </ol>
           )}
         </div>
+        <ProductCostHistory productId={productId} open={open} />
       </div>
     </div>
   );

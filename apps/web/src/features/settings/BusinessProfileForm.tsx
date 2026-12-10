@@ -13,6 +13,7 @@ type BForm = {
   email: string; phone: string; address: string;
   bankAccountName: string; bankAccountNumber: string; bankName: string; vatRate: string;
   pointsEnabled: boolean; pointsPer100: string; pointValueRupees: string;
+  supplierInvoiceTargetMarginPct: string;
 };
 const seed = (b: BusinessProfile): BForm => ({
   legalName: b.legalName ?? "",
@@ -29,6 +30,7 @@ const seed = (b: BusinessProfile): BForm => ({
   pointsEnabled: b.pointsEnabled,
   pointsPer100: String(b.pointsPer100),
   pointValueRupees: String(b.pointValueRupees),
+  supplierInvoiceTargetMarginPct: String(b.supplierInvoiceTargetMarginPct),
 });
 
 // Module scope, not inside the form. Declared during render, React sees a new
@@ -90,6 +92,20 @@ export function BusinessProfileForm({ profile }: { profile: BusinessProfile }) {
           <Field label="Bank"><input className={inputCls} value={f.bankName} onChange={set("bankName")} /></Field>
           <Field label="VAT rate %" hint="Default tax rate on lines"><input className={inputCls} value={f.vatRate} onChange={set("vatRate")} inputMode="decimal" /></Field>
         </div>
+      </Section>
+
+      <Section title="Supplier invoice review">
+        <Field
+          label="Target gross margin %"
+          hint="The review suggests a selling price when a new supplier cost would fall below this floor"
+        >
+          <input
+            className={`${inputCls} num text-right`}
+            value={f.supplierInvoiceTargetMarginPct}
+            onChange={set("supplierInvoiceTargetMarginPct")}
+            inputMode="decimal"
+          />
+        </Field>
       </Section>
 
       <Section title="Loyalty points">

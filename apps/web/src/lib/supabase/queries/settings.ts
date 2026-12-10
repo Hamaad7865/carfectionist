@@ -26,6 +26,8 @@ export interface BusinessProfile {
   pointsPer100: number;
   /** What one point is worth when a customer spends it. */
   pointValueRupees: number;
+  /** Gross-margin floor used by supplier-invoice cost review alerts. */
+  supplierInvoiceTargetMarginPct: number;
 }
 
 export async function getBusinessProfile(): Promise<BusinessProfile | null> {
@@ -60,6 +62,7 @@ export async function getBusinessProfile(): Promise<BusinessProfile | null> {
     pointsEnabled: d.points_enabled !== false,
     pointsPer100: Number(d.points_per_100 ?? 1),
     pointValueRupees: Number(d.point_value_rupees ?? 1),
+    supplierInvoiceTargetMarginPct: Number(d.supplier_invoice_target_margin_pct ?? 30),
   };
 }
 

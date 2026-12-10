@@ -40,6 +40,10 @@ const schema = z.object({
     const n = typeof v === "number" ? v : parseFloat(v);
     return Number.isFinite(n) && n > 0 ? n : 1;
   }),
+  supplierInvoiceTargetMarginPct: z
+    .union([z.number(), z.string()])
+    .transform((value) => typeof value === "number" ? value : Number.parseFloat(value))
+    .refine((value) => Number.isFinite(value) && value >= 0 && value <= 100, "Target margin must be between 0 and 100%"),
 });
 
 export async function saveBusinessProfileAction(input: z.input<typeof schema>): Promise<Result> {
@@ -64,6 +68,7 @@ export async function saveBusinessProfileAction(input: z.input<typeof schema>): 
       points_enabled: p.data.pointsEnabled,
       points_per_100: p.data.pointsPer100,
       point_value_rupees: p.data.pointValueRupees,
+      supplier_invoice_target_margin_pct: p.data.supplierInvoiceTargetMarginPct,
     })
     .eq("id", ctx.tenantId);
   if (error) return { ok: false, error: error.message };

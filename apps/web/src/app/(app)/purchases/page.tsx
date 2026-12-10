@@ -23,6 +23,7 @@ export default async function PurchasesPage({ searchParams }: { searchParams: Pr
       <div className="flex flex-wrap items-center gap-1.5">
         <Link href="/purchases" className={tabCls(tab === "expenses")}>Expenses</Link>
         <Link href="/purchases?tab=orders" className={tabCls(tab === "orders")}>Purchase orders</Link>
+        <Link href="/purchases/invoices" className={tabCls(false)}>Supplier invoices</Link>
         <div className="flex-1" />
         {tab === "expenses" && <NewExpenseForm today={today} />}
       </div>

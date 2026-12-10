@@ -48,6 +48,14 @@ export function formatMUR(value: number): string {
   return `Rs ${negative ? '-' : ''}${grouped}.${String(cents).padStart(2, '0')}`;
 }
 
+/** Format cost rows whose database authority is numeric(12,4), not integer cents. */
+export function formatMURRupees(value: number, fractionDigits = 4): string {
+  const fixed = Math.abs(value).toFixed(fractionDigits);
+  const [whole, fraction] = fixed.split(".");
+  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  return `Rs ${value < 0 ? "-" : ""}${grouped}.${fraction}`;
+}
+
 /** A shelf price on a catalogue tile: "Rs 2,950" for whole rupees, "Rs 2,950.50" otherwise —
  *  never a rounded figure, only a dropped ".00". */
 export function formatMURShelf(cents: number): string {

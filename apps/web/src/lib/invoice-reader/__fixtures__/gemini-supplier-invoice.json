@@ -1,0 +1,53 @@
+{
+  "document_type": "supplier_invoice",
+  "supplier": {
+    "name": "Mauritius Auto Supplies Ltd",
+    "brn": "C12345678",
+    "vat_number": "VAT20234567",
+    "address": "Port Louis, Mauritius",
+    "confidence": {
+      "name": 0.99,
+      "brn": 0.98,
+      "vat_number": 0.99,
+      "address": 0.92
+    }
+  },
+  "invoice_number": "MAS-10482",
+  "invoice_date": "2026-12-08",
+  "currency": "MUR",
+  "prices_include_vat": true,
+  "lines": [
+    {
+      "description": "Ceramic shampoo 5L",
+      "supplier_sku": "CS-5L",
+      "qty": 2,
+      "unit": "bottle",
+      "unit_price": 575,
+      "line_total": 1150,
+      "confidence": 0.97
+    },
+    {
+      "description": "Microfibre cloth blue",
+      "supplier_sku": "MF-BLU",
+      "qty": 10,
+      "unit": "piece",
+      "unit_price": 115,
+      "line_total": 1150,
+      "confidence": 0.95
+    }
+  ],
+  "subtotal": 2000,
+  "vat_amount": 300,
+  "total": 2300,
+  "confidence": {
+    "document_type": 0.99,
+    "invoice_number": 0.99,
+    "invoice_date": 0.98,
+    "currency": 0.99,
+    "prices_include_vat": 0.96,
+    "lines": 0.98,
+    "subtotal": 0.99,
+    "vat_amount": 0.99,
+    "total": 0.99
+  }
+}

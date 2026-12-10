@@ -481,6 +481,41 @@
   }
 }
 
+/* EasyUI registry components are dark-first. Scope their registry tokens to
+   Supplier Invoice Scanner surfaces and map them onto the existing light/dark
+   Carfection palette; the rest of the classic client remains pixel-identical. */
+[data-easyui-scope],
+.easyui-surface {
+  --surface: var(--color-card);
+  --surface-raised: var(--color-sub);
+  --surface-hover: var(--color-band);
+  --text-primary: var(--color-ink);
+  --text-secondary: var(--color-body);
+  --text-muted: var(--color-muted);
+  --text-subtle: var(--color-faint);
+  --border: var(--color-line);
+  --border-hover: var(--color-line-2);
+  --indicator-active: var(--color-brand);
+  --bg: var(--color-card);
+  --background: var(--color-card);
+  --foreground: var(--color-ink);
+  --muted-foreground: var(--color-muted);
+  --shadow-elevated: 0 24px 70px rgba(15, 23, 32, 0.2);
+}
+[data-easyui-scope] .bg-surface { background-color: var(--color-card); }
+[data-easyui-scope] .bg-surface-raised { background-color: var(--color-sub); }
+[data-easyui-scope] .bg-surface-hover { background-color: var(--color-band); }
+[data-easyui-scope] .text-text-primary { color: var(--color-ink); }
+[data-easyui-scope] .text-text-secondary { color: var(--color-body); }
+[data-easyui-scope] .text-text-muted { color: var(--color-muted); }
+[data-easyui-scope] .text-text-subtle { color: var(--color-faint); }
+[data-easyui-scope] .border-border { border-color: var(--color-line); }
+[data-easyui-scope] .border-border-hover { border-color: var(--color-line-2); }
+[data-easyui-scope] .focus-ring:focus-visible {
+  outline: 2px solid var(--color-brand);
+  outline-offset: 2px;
+}
+
 /* ── Tyre Centre — docs/redesign/DESIGN-SPEC.md ─────────────────────────────
    Everything below only bites under <html data-brand="tyrecentre"> (layout.tsx), so
    Carfectionist and HAZ keep their look pixel for pixel.
