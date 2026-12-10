@@ -158,7 +158,7 @@ export function InvoiceCapture({
       id: "read",
       type: "reading",
       title: "Read supplier figures",
-      description: "Gemini 2.5 Flash extracts only the visible fields",
+      description: "Gemini 3.5 Flash Lite extracts only the visible fields",
       status: reading ? "running" : error && step > 0 ? "error" : "pending",
     },
     {
@@ -242,7 +242,7 @@ export function InvoiceCapture({
           {reading && !scanId && <Loader variant="dots" label="Starting the invoice reader" className="sr-only" />}
           <AIAgentActivity
             title="Reading this invoice"
-            agentName="Gemini 2.5 Flash"
+            agentName="Gemini 3.5 Flash Lite"
             activities={activities}
             isRunning={reading}
           />

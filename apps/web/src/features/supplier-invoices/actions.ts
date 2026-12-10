@@ -11,7 +11,7 @@ import {
   InvoiceReaderConfigurationError,
   arrayBufferToBase64,
 } from "@/lib/invoice-reader/gemini";
-import { normaliseInvoice } from "@/lib/invoice-reader/checks";
+import { isSupplierInvoiceExtraction, normaliseInvoice } from "@/lib/invoice-reader/checks";
 import {
   matchProduct,
   matchSupplier,
@@ -147,7 +147,7 @@ export async function processSupplierInvoiceAction(
     const extraction = await reader.read({ pages });
     const normalised = normaliseInvoice(extraction);
     const warnings = [...normalised.warnings];
-    const isSupplierInvoice = extraction.document_type === "supplier_invoice";
+    const isSupplierInvoice = isSupplierInvoiceExtraction(extraction);
     if (!isSupplierInvoice) {
       warnings.unshift({
         code: "not_supplier_invoice",

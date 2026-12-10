@@ -7,6 +7,10 @@ import type {
 const VAT_RATE = 15;
 const EPSILON = 0.021;
 
+export function isSupplierInvoiceExtraction(extraction: InvoiceExtraction): boolean {
+  return extraction.document_type === "supplier_invoice";
+}
+
 export interface NormalisedInvoice {
   extraction: InvoiceExtraction;
   lines: ExtractedInvoiceLine[];

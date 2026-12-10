@@ -224,7 +224,7 @@ export function SupplierInvoicesPanel({
             variant="pill"
           />
           <span className="inline-flex items-center gap-1.5 text-[11.5px] text-faint">
-            <FileScan size={14} /> Gemini 2.5 Flash · review required
+            <FileScan size={14} /> Gemini 3.5 Flash Lite · review required
           </span>
         </div>
 

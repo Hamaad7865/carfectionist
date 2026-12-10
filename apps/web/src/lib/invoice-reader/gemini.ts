@@ -3,8 +3,8 @@ import "server-only";
 import { invoiceExtractionSchema, geminiInvoiceResponseSchema } from "./schema";
 import type { InvoiceReader, InvoiceReaderInput, InvoiceExtraction } from "./types";
 
-const ENDPOINT =
-  "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent";
+export const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
+const MODEL_PATTERN = /^[a-z0-9][a-z0-9._-]*$/i;
 
 const PROMPT = `Read every supplied page as one supplier document.
 Extract only what is visibly present; use null for unreadable or absent fields.
@@ -24,8 +24,8 @@ interface GeminiResponse {
 }
 
 export class InvoiceReaderConfigurationError extends Error {
-  constructor() {
-    super("Reading engine not configured. Add GEMINI_API_KEY to the web server environment.");
+  constructor(message = "Reading engine not configured. Add GEMINI_API_KEY to the web server environment.") {
+    super(message);
     this.name = "InvoiceReaderConfigurationError";
   }
 }
@@ -43,16 +43,28 @@ export function isGeminiInvoiceReaderConfigured(): boolean {
 
 export class GeminiInvoiceReader implements InvoiceReader {
   readonly engine = "google_gemini";
-  readonly model = "gemini-2.5-flash";
+  readonly model: string;
 
-  constructor(private readonly apiKey = process.env.GEMINI_API_KEY) {
+  constructor(
+    private readonly apiKey = process.env.GEMINI_API_KEY,
+    model = process.env.GEMINI_MODEL?.trim() || DEFAULT_GEMINI_MODEL,
+  ) {
     if (!apiKey?.trim()) throw new InvoiceReaderConfigurationError();
+    const normalized = model.replace(/^models\//, "");
+    if (!MODEL_PATTERN.test(normalized)) {
+      throw new InvoiceReaderConfigurationError(
+        "Reading engine not configured. GEMINI_MODEL must be a bare model id such as gemini-3.5-flash-lite.",
+      );
+    }
+    this.model = normalized;
   }
 
   async read(input: InvoiceReaderInput): Promise<InvoiceExtraction> {
     if (!input.pages.length) throw new InvoiceReadError("No invoice pages were supplied.");
 
-    const response = await fetch(`${ENDPOINT}?key=${encodeURIComponent(this.apiKey!.trim())}`, {
+    const endpoint =
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(this.model)}:generateContent`;
+    const response = await fetch(`${endpoint}?key=${encodeURIComponent(this.apiKey!.trim())}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({

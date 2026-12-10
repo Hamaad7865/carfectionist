@@ -459,7 +459,7 @@ export function SupplierInvoiceReview({
                 <h2 className="mt-1 text-[15px] font-extrabold text-ink">Verify what the reader found</h2>
               </div>
               <Badge appearance="muted" size="sm" className="border border-line bg-sub text-muted">
-                {invoice.model ?? "Gemini 2.5 Flash"}
+                {invoice.model ?? "Gemini 3.5 Flash Lite"}
               </Badge>
             </div>
 

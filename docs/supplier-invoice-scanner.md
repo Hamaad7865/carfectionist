@@ -25,7 +25,7 @@ camera / drop / PDF
 2000px client JPEG -> private supplier-invoices/<tenant>/...
         |
         v
-Gemini 2.5 Flash REST + strict JSON schema
+Gemini 3.5 Flash Lite REST + strict JSON schema
         |
         +--> reject non-invoices
         |
@@ -43,10 +43,12 @@ confirm_supplier_invoice RPC -> expense + aliases + history + selected costs
 ```
 
 `InvoiceReader` is the swappable boundary. The production adapter uses
-`generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent`
+`generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent`
 with fetch, inline base64 pages, `responseMimeType: application/json`, and a strict
 response schema. A missing server-only `GEMINI_API_KEY` is a deliberate configuration
-state, not a fallback engine.
+state, not a fallback engine. `GEMINI_MODEL` can override the verified
+`gemini-3.5-flash-lite` default after the replacement model is checked with ListModels and
+the recorded/live reader fixtures.
 
 ## Routes and screens
 
@@ -88,6 +90,11 @@ Tests use a recorded Gemini JSON fixture and never call the live API. They cover
 - cost-change and target-margin maths;
 - confirmation payload completeness, real dates, and one update per product.
 
+`gemini.live.test.ts` is opt-in: it skips unless `GEMINI_API_KEY` and the three
+`GEMINI_LIVE_*` fixture paths are supplied. It calls the reader itself against one
+photo-like invoice PNG, the same invoice as PDF, and a non-invoice PNG; it does not
+use Supabase.
+
 The migration is intentionally not pushed by this worktree. No production data or number
 series is touched during implementation or validation.
 
@@ -95,7 +102,8 @@ series is touched during implementation or validation.
 
 1. Push `20261210000010_supplier_invoice_scanner.sql` outside trading hours after review.
 2. Set `GEMINI_API_KEY` on the server/Cloudflare Worker. In local development, copy the
-   example value into `apps/web/.env.local`.
+   example value into `apps/web/.env.local`. Set `GEMINI_MODEL` only when intentionally
+   overriding the verified default.
 3. Confirm the tenant margin target in Settings → Business profile.
 4. Scan one known bill and retain it in `needs_review`; verify the proof opens.
 5. Confirm a small, reversible cost selection and verify the due expense plus product
