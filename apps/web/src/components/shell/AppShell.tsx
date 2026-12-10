@@ -9,7 +9,7 @@ import { ClassicSidebar } from "./ClassicSidebar";
 import { Topbar } from "./Topbar";
 import { TyreShell } from "@/components/tyrecentre/TyreShell";
 import { BottomNav } from "./BottomNav";
-import { hasWhatsApp, hasDeviceWhatsAppShare, hiddenModulesFor } from "@/lib/auth/roles";
+import { hasWhatsApp, hasDeviceWhatsAppShare, hasModule, hiddenModulesFor } from "@/lib/auth/roles";
 import { ShopFeaturesProvider } from "./ShopFeatures";
 import { useBackToClose } from "./useBackToClose";
 
@@ -68,7 +68,11 @@ export function AppShell({
       />
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <Topbar brand={brand} fiscalYears={fiscalYears} />
+        <Topbar
+          brand={brand}
+          fiscalYears={fiscalYears}
+          canSell={["owner", "manager", "cashier"].includes(ctx.role) && hasModule(ctx.role, ctx.modules, "/sales")}
+        />
         <main
           className="flex-1 overflow-x-hidden overflow-y-auto overscroll-contain"
           style={{ background: "radial-gradient(900px 500px at 100% 0%, rgba(43,140,255,.045), transparent 60%)" }}

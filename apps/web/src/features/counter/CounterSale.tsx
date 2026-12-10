@@ -4,7 +4,8 @@ import { attrLabel, pickerMatches } from "@/lib/products/attrs-row";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Search, Minus, Plus, X, Printer, MessageCircle, Mail, Download, ArrowRight, ShoppingCart, AlertTriangle, PanelLeftClose, PanelLeftOpen, KeyRound } from "lucide-react";
+import { Search, Minus, Plus, X, Printer, FileText, MessageCircle, Mail, Download, ArrowRight, ShoppingCart, AlertTriangle, PanelLeftClose, PanelLeftOpen, KeyRound } from "lucide-react";
+import { printDocsHref } from "@/lib/documents/print-href";
 import type { CounterProduct } from "@/lib/supabase/queries/counter";
 import type { PosRules } from "@/lib/supabase/queries/builder";
 import { shelfCents, formatMUR, computeTotals, computeLineTotals, parseMoneyInput } from "@/lib/money";
@@ -69,7 +70,7 @@ export function CounterSale({
   pricesInclVat?: boolean;
 }) {
   const whatsapp = useWhatsApp();
-  const [emailOpen, setEmailOpen] = useState(false);
+  const [emailAt, setEmailAt] = useState<number | null>(null);
   const deviceShare = useDeviceWhatsAppShare(); // tyre centre: wa.me on the customer's number, no server send
   const router = useRouter();
   const [q, setQ] = useState("");
@@ -102,8 +103,10 @@ export function CounterSale({
   const [error, setError] = useState<string | null>(null);
   const [confirmNeg, setConfirmNeg] = useState<{ name: string; shop: number; warehouse: number; selling: number }[] | null>(null);
   const [done, setDone] = useState<Extract<CounterResult, { ok: true }> | null>(null);
-  const [receipt, setReceipt] = useState<ReceiptData | null>(null);
+  const [receipts, setReceipts] = useState<Record<string, ReceiptData>>({});
   const [receiptError, setReceiptError] = useState(false);
+  // Which company's receipt the preview shows when the sale issued more than one.
+  const [receiptIdx, setReceiptIdx] = useState(0);
   const [overrideOpen, setOverrideOpen] = useState(false);
   // This sale's identity: the idempotency key, and the id the invoice will be drafted under.
   // Minted together, rotated together, on either way a ticket can end — Start/Abandon, or the
@@ -119,14 +122,20 @@ export function CounterSale({
   const { key: saleKey, draft: draftId } = saleIds;
   const rotateSaleIds = () => setSaleIds({ key: crypto.randomUUID(), draft: crypto.randomUUID() });
 
-  // Pull the authoritative receipt for the completed sale so the panel shows
-  // exactly what prints. The Print / PDF / share actions work regardless, so a
-  // failed preview is non-fatal — just surface it instead of spinning forever.
+  // Pull the authoritative receipt for every invoice of the completed sale (one per issuing
+  // company) so the panel shows exactly what prints. The Print / PDF / share actions work
+  // regardless, so a failed preview is non-fatal — just surface it instead of spinning forever.
   useEffect(() => {
-    if (!done) { setReceipt(null); setReceiptError(false); return; }
+    if (!done) { setReceipts({}); setReceiptError(false); return; }
     let live = true;
-    getReceiptDataAction(done.invoiceId)
-      .then((r) => { if (live) { if (r) setReceipt(r); else setReceiptError(true); } })
+    const ids = (done.invoices?.length ? done.invoices.map((i) => i.id) : [done.invoiceId]);
+    Promise.all(ids.map((id) => getReceiptDataAction(id).then((r) => [id, r] as const)))
+      .then((rows) => {
+        if (!live) return;
+        const found = Object.fromEntries(rows.filter((x): x is readonly [string, ReceiptData] => x[1] != null));
+        setReceipts(found);
+        setReceiptError(Object.keys(found).length === 0);
+      })
       .catch(() => { if (live) setReceiptError(true); });
     return () => { live = false; };
   }, [done]);
@@ -232,7 +241,7 @@ export function CounterSale({
       draftId,
     });
     setBusy(false);
-    if (r.ok) { setBasket(settleResolved); return setDone(r); }
+    if (r.ok) { setBasket(settleResolved); setReceiptIdx(0); return setDone(r); }
     setError(r.error);
     // A failure past issue_document pins the basket to whatever the server may hold under saleKey.
     setBasket((b) => withSettleFailure(b, r));
@@ -255,9 +264,20 @@ export function CounterSale({
       : method === "cash"
         ? `Paid in cash by ${custName}${done.changeCents > 0 ? ` · change ${formatMUR(done.changeCents)}` : ""}`
         : `Paid by ${methodName} · ${custName}`;
+    const bills = done.invoices?.length ? done.invoices : [{ id: done.invoiceId, number: done.number, totalCents: done.totalCents, legalEntityId: null }];
+    const many = bills.length > 1;
+    const billIds = bills.map((b) => b.id);
+    const activeIdx = Math.min(receiptIdx, bills.length - 1);
+    const receipt = receipts[bills[activeIdx].id] ?? null;
+    const firstReceipt = receipts[bills[0].id] ?? null;
+    const billLabel = (id: string, i: number) => receipts[id]?.studioName ?? `Receipt ${i + 1}`;
+    const printThermal = () => {
+      const [first, ...rest] = billIds;
+      window.open(`/print/receipt/${first}${rest.length ? `?also=${rest.join(",")}` : ""}`, "_blank");
+    };
     const shareWhatsApp = () => {
       const text = [
-        `${receipt?.studioName ?? "Carfectionist"} — Receipt ${done.number ?? ""}`.trim(),
+        ...bills.map((b, i) => `${firstReceipt ? billLabel(b.id, i) : "Carfectionist"} — Receipt ${b.number ?? ""}${many ? ` · ${formatMUR(b.totalCents)}` : ""}`.trim()),
         `Total: ${formatMUR(done.totalCents)}`,
         "Thank you for your visit!",
       ].join("\n");
@@ -270,7 +290,9 @@ export function CounterSale({
 
         {/* Confirmation + actions */}
         <div className="rounded-[18px] border border-line bg-card p-6 sm:p-8">
-          <div className="text-[11px] font-bold uppercase tracking-[0.14em] text-faint">{done.number ?? "Invoice"} · Counter 01</div>
+          <div className="text-[11px] font-bold uppercase tracking-[0.14em] text-faint">
+            {bills.map((b) => b.number ?? "Invoice").join(" + ")} · Counter 01
+          </div>
           <div className="mt-3 inline-flex items-center gap-2 rounded-full bg-[rgba(13,167,124,0.12)] px-3 py-1">
             <span className="size-2 rounded-full bg-mint" />
             <span className="text-[11px] font-bold uppercase tracking-wide text-mint">{done.onAccount ? "Recorded on account" : "Payment confirmed"}</span>
@@ -281,8 +303,11 @@ export function CounterSale({
           <div className="mt-2 text-[13px] text-muted">{subtitle}</div>
 
           <div className="mt-6 flex flex-wrap gap-2.5">
-            <button onClick={() => window.open(`/print/receipt/${done.invoiceId}`, "_blank")} className={btn("primary", "lg", "gap-2 text-[14px] px-5")}>
-              <Printer size={17} /> Print receipt
+            <button onClick={printThermal} className={btn("primary", "lg", "gap-2 text-[14px] px-5")}>
+              <Printer size={17} /> {many ? `Print ${bills.length} receipts` : "Print receipt"}
+            </button>
+            <button onClick={() => window.open(printDocsHref(billIds), "_blank")} className={btn("subtle", "lg", "gap-2")}>
+              <FileText size={16} /> {many ? `Print ${bills.length} receipts (A4)` : "Print receipt (A4)"}
             </button>
             {whatsapp && (
               <button onClick={shareWhatsApp} className={btn("subtle", "lg", "gap-2")}>
@@ -290,19 +315,30 @@ export function CounterSale({
               </button>
             )}
             {deviceShare && (
-              <button onClick={() => setEmailOpen(true)} className={btn("subtle", "lg", "gap-2")}>
-                <Mail size={16} /> Email invoice
+              <button onClick={() => setEmailAt(0)} className={btn("subtle", "lg", "gap-2")}>
+                <Mail size={16} /> {many ? `Email ${bills.length} invoices` : "Email invoice"}
               </button>
             )}
-            <a href={`/api/documents/${done.invoiceId}/pdf`} target="_blank" rel="noreferrer" className={btn("subtle", "lg", "gap-2")}>
-              <Download size={16} /> PDF
-            </a>
+            {bills.map((b, i) => (
+              <a key={b.id} href={`/api/documents/${b.id}/pdf`} target="_blank" rel="noreferrer" className={btn("subtle", "lg", "gap-2")}>
+                <Download size={16} /> {many ? `PDF · ${billLabel(b.id, i)}` : "PDF"}
+              </a>
+            ))}
           </div>
-          {emailOpen && <SendDocumentDialog documentId={done.invoiceId} channel="email" onClose={() => setEmailOpen(false)} />}
+          {emailAt != null && bills[emailAt] && (
+            <SendDocumentDialog
+              key={bills[emailAt].id}
+              documentId={bills[emailAt].id}
+              channel="email"
+              onClose={() => setEmailAt(null)}
+              // Sent: on to the next company's invoice, or done.
+              onSent={() => setEmailAt((i) => (i != null && i + 1 < bills.length ? i + 1 : null))}
+            />
+          )}
           {deviceShare && (
             <div className="mt-3 max-w-[360px]">
               <DeviceWhatsAppShare
-                caption={shareCaption({ shopName: receipt?.studioName ?? "", invoices: [{ number: done.number }], totalCents: done.totalCents })}
+                caption={shareCaption({ shopName: firstReceipt?.studioName ?? "", invoices: bills, totalCents: done.totalCents })}
                 inputClassName="h-10 w-full rounded-[10px] border border-line-2 bg-sub px-3 text-[13px] text-ink outline-none focus:border-brand"
                 buttonClassName={btn("subtle", "lg", "gap-2 w-full justify-center")}
               />
@@ -322,13 +358,33 @@ export function CounterSale({
             </button>
           </div>
 
-          <Link href={`/sales/${done.invoiceId}`} className="mt-4 inline-block text-[12.5px] font-semibold text-link">View invoice →</Link>
+          {bills.map((b, i) => (
+            <Link key={b.id} href={`/sales/${b.id}`} className="mr-4 mt-4 inline-block text-[12.5px] font-semibold text-link">
+              {many ? `View ${billLabel(b.id, i)} invoice →` : "View invoice →"}
+            </Link>
+          ))}
         </div>
 
-        {/* Receipt */}
-        <div className="flex items-start justify-center rounded-[18px] border border-line p-5" style={{ background: "#ece5d8" }}>
+        {/* Receipt — one tab per issuing company when the sale produced more than one */}
+        <div className="flex flex-col items-center gap-3 rounded-[18px] border border-line p-5" style={{ background: "#ece5d8" }}>
+          {many && (
+            <div role="tablist" aria-label="Receipts" className="flex w-full flex-wrap gap-1.5 rounded-[12px] bg-white/60 p-1">
+              {bills.map((b, i) => (
+                <button
+                  key={b.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={i === activeIdx}
+                  onClick={() => setReceiptIdx(i)}
+                  className={`min-w-0 flex-1 truncate rounded-[9px] px-2.5 py-1.5 text-[12px] font-bold ${i === activeIdx ? "bg-ink text-white" : "text-body hover:bg-white"}`}
+                >
+                  {i + 1}. {billLabel(b.id, i)}
+                </button>
+              ))}
+            </div>
+          )}
           {receipt ? (
-            <div style={{ animation: "receiptSlide .45s cubic-bezier(.2,.8,.2,1)" }}>
+            <div key={bills[activeIdx].id} style={{ animation: "receiptSlide .45s cubic-bezier(.2,.8,.2,1)" }}>
               <ReceiptCard r={receipt} />
             </div>
           ) : receiptError ? (

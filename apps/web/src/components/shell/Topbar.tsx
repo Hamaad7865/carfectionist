@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { CalendarDays, Bell, X } from "lucide-react";
+import { CalendarDays, Bell, ShoppingCart, X } from "lucide-react";
 import { NAV } from "@/lib/auth/roles";
 import { GlobalSearch, MobileSearch } from "./GlobalSearch";
 import { ThemeToggle } from "./ThemeToggle";
@@ -31,9 +31,12 @@ const TONE: Record<string, string> = { warn: "#b07c14", danger: "#d63b50", info:
 export function Topbar({
   fiscalYears = [],
   brand,
+  canSell = false,
 }: {
   brand?: { name: string };
   fiscalYears?: { label: string; from: string; to: string }[];
+  /** Shows the one-tap "Counter sale" shortcut. */
+  canSell?: boolean;
 }) {
   const pathname = usePathname();
   const [menu, setMenu] = useState<null | "notif" | "fy">(null);
@@ -59,6 +62,17 @@ export function Topbar({
       <MobileSearch />
 
       <div className="hidden flex-1 md:block" />
+
+      {canSell && pathname !== "/sales/counter" && (
+        <Link
+          href="/sales/counter"
+          aria-label="Counter sale"
+          className="grad-brand shadow-brand flex h-10 shrink-0 items-center gap-1.5 rounded-[10px] px-3 text-[12.5px] font-bold text-white hover:opacity-95 md:h-[38px]"
+        >
+          <ShoppingCart size={16} />
+          <span className="hidden sm:inline">Counter sale</span>
+        </Link>
+      )}
 
       {/* Fiscal year */}
       <div className="relative z-50 hidden sm:block">

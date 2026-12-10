@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { Check, Mail, MessageCircle, Plus, Printer } from "lucide-react";
+import { Check, FileText, Mail, MessageCircle, Plus, Printer } from "lucide-react";
+import { printDocsHref } from "@/lib/documents/print-href";
 import { knobPill } from "@/components/tyrecentre/tc";
 import { formatAmount, formatMUR } from "@/lib/money";
 import { entityColours } from "@/lib/tyrecentre/entity-colours";
@@ -132,6 +133,13 @@ export function PaidPanel({ sale, onNewSale }: { sale: PaidSale; onNewSale: () =
           </button>
         )}
       </div>
+      <button
+        type="button"
+        onClick={() => window.open(printDocsHref(bills.map((b) => b.id)), "_blank")}
+        className="mt-2 inline-flex h-[54px] w-full items-center justify-center gap-2 rounded-[16px] bg-tc-sub text-[14px] font-semibold text-tc-ink hover:bg-tc-track"
+      >
+        <FileText className="size-[18px]" /> {many ? `Print ${bills.length} receipts (A4)` : "Print receipt (A4)"}
+      </button>
       {emailAt != null && bills[emailAt] && (
         <SendDocumentDialog
           key={bills[emailAt].id}
