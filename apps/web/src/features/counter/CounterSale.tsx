@@ -353,7 +353,7 @@ export function CounterSale({
                 <div className="truncate text-[11.5px] text-muted">Start the next walk-in sale</div>
               </div>
             </div>
-            <button onClick={reset} className={btnBase("lg", "bg-ink font-bold text-white")}>
+            <button onClick={reset} className={btnBase("lg", "bg-ink font-bold text-card")}>
               Start <ArrowRight size={15} />
             </button>
           </div>
@@ -368,7 +368,8 @@ export function CounterSale({
         {/* Receipt — one tab per issuing company when the sale produced more than one */}
         <div className="flex flex-col items-center gap-3 rounded-[18px] border border-line p-5" style={{ background: "#ece5d8" }}>
           {many && (
-            <div role="tablist" aria-label="Receipts" className="flex w-full flex-wrap gap-1.5 rounded-[12px] bg-white/60 p-1">
+            // The panel stays cream in dark mode (it mimics paper), so the tabs use fixed colours.
+            <div role="tablist" aria-label="Receipts" className="flex w-full flex-wrap gap-1.5 rounded-[12px] bg-[#fbf8f2] p-1">
               {bills.map((b, i) => (
                 <button
                   key={b.id}
@@ -376,7 +377,7 @@ export function CounterSale({
                   role="tab"
                   aria-selected={i === activeIdx}
                   onClick={() => setReceiptIdx(i)}
-                  className={`min-w-0 flex-1 truncate rounded-[9px] px-2.5 py-1.5 text-[12px] font-bold ${i === activeIdx ? "bg-ink text-white" : "text-body hover:bg-white"}`}
+                  className={`min-w-0 flex-1 truncate rounded-[9px] px-2.5 py-1.5 text-[12px] font-bold ${i === activeIdx ? "bg-[#0f1316] text-white" : "text-[#3d4a59] hover:bg-[#ece5d8]"}`}
                 >
                   {i + 1}. {billLabel(b.id, i)}
                 </button>
