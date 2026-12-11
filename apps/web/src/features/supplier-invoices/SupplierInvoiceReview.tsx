@@ -105,7 +105,9 @@ export function SupplierInvoiceReview({
   const [priceOverrides, setPriceOverrides] = useState<Record<string, PriceOverride>>({});
   const [stockOn, setStockOn] = useState(false);
   // a shop with several companies says which one this bill is for (it decides who can claim the input VAT)
-  const [companyId, setCompanyId] = useState<string>(invoice.legalEntityId ?? invoice.companies.find((c) => c.isDefault)?.id ?? "");
+  // no silent default in a shop with several companies: the person chooses, so a bill for the other company is
+  // never tagged to the wrong one by not looking (a one-company shop does not see this at all)
+  const [companyId, setCompanyId] = useState<string>(invoice.legalEntityId ?? "");
   const companyActive = invoice.companies.length > 1 && invoice.companyColumnReady;
   const [stockLocation, setStockLocation] = useState("");
   const [openLine, setOpenLine] = useState<string | null>(null);
@@ -280,6 +282,10 @@ export function SupplierInvoiceReview({
     });
     if (mapped.some((line) => line == null)) {
       setError("Every line needs a quantity above zero, a cost and a line total.");
+      return null;
+    }
+    if (forConfirm && companyActive && !companyId) {
+      setError("Choose which company this bill is for.");
       return null;
     }
     if (stockActive && !stockLocation) {
@@ -632,6 +638,7 @@ export function SupplierInvoiceReview({
               {companyActive && (
                 <Field label="Billed to (company)" hint="Input VAT is reported for this company.">
                   <select className={cn(inputCls, "!h-11")} value={companyId} onChange={(e) => setCompanyId(e.target.value)}>
+                    <option value="">Choose the company</option>
                     {invoice.companies.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
                   </select>
                 </Field>

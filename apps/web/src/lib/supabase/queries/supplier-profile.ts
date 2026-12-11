@@ -43,6 +43,7 @@ export async function getSupplierProfile(supplierId: string): Promise<SupplierPr
     fetchAllRows<any>(() => sb.from("expenses").select("id, amount, vat_amount, status, expense_date").eq("supplier_id", supplierId)),
     fetchAllRows<any>(() => sb.from("product_cost_history").select("id, product_id, old_cost, new_cost, changed_at, products(name)").eq("supplier_id", supplierId)),
     fetchAllRows<any>(() => sb.from("purchase_orders").select("id, status, expected_date, received_at").eq("supplier_id", supplierId)),
+
   ]);
 
   const billRows = bills.map((b) => ({ date: b.expense_date as string, totalCents: rupeesToCents(Number(b.amount)) + rupeesToCents(Number(b.vat_amount)), due: b.status === "due" }));
@@ -61,16 +62,17 @@ export async function getSupplierProfile(supplierId: string): Promise<SupplierPr
   // the same products from other suppliers: each one's latest recorded cost
   const productIds = [...new Set(events.map((e) => e.productId))];
   const others: LatestCost[] = [];
-  for (let i = 0; i < productIds.length; i += 100) {
-    const { data, error: otherError } = await sb
-      .from("product_cost_history")
-      .select("product_id, new_cost, changed_at, supplier_id, products(name), suppliers(name)")
-      .in("product_id", productIds.slice(i, i + 100))
-      .not("supplier_id", "is", null)
-      .order("changed_at", { ascending: false })
-      .limit(1000);
-    if (otherError) throw new Error(otherError.message);
-    for (const r of (data ?? []) as any[]) {
+  // small batches, paged: a busy product can have many history rows and a silent 1000-row cut would hide
+  // another supplier's latest cost
+  for (let i = 0; i < productIds.length; i += 20) {
+    const rows = await fetchAllRows<any>(() =>
+      sb
+        .from("product_cost_history")
+        .select("id, product_id, new_cost, changed_at, supplier_id, products(name), suppliers(name)")
+        .in("product_id", productIds.slice(i, i + 20))
+        .not("supplier_id", "is", null),
+    );
+    for (const r of rows) {
       others.push({ productId: r.product_id, productName: r.products?.name ?? "Product", supplierId: r.supplier_id, supplierName: r.suppliers?.name ?? "Supplier", cost: Number(r.new_cost), at: String(r.changed_at) });
     }
   }
@@ -83,7 +85,8 @@ export async function getSupplierProfile(supplierId: string): Promise<SupplierPr
     owedCents: billRows.filter((b) => b.due).reduce((s, b) => s + b.totalCents, 0),
     drift: priceDrift(events),
     alerts: priceIncreaseAlerts(events, since),
-    onTime: onTimeDelivery(orders.map((o) => ({ expected: o.expected_date ?? null, receivedAt: o.received_at ?? null }))),
+    // received_at is overwritten by every receipt, so only a FULLY received order has a real "delivered" date
+    onTime: onTimeDelivery(orders.filter((o) => o.status === "received").map((o) => ({ expected: o.expected_date ?? null, receivedAt: o.received_at ?? null }))),
     cheaper: cheaperElsewhere(supplierId, others, `${today}T00:00:00Z`),
     openOrders: orders.filter((o) => ["ordered", "partially_received"].includes(o.status)).length,
   };

@@ -80,7 +80,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ slug: st
           : [
               ["Input VAT by company", pm.month],
               ["Company", "VAT registered", "Bills", "Ex-VAT (Rs)", "Input VAT paid (Rs)", "Input VAT claimable (Rs)"],
-              ...r.byCompany.map((x) => [x.name, x.vatRegistered ? "Yes" : "No", x.bills, rs(x.netCents), rs(x.vatCents), rs(x.claimableCents)]),
+              ...r.byCompany.map((x) => [x.name, x.vatRegistered ? "Yes" : "No", x.bills, rs(x.netCents), rs(x.vatCents), x.claimableCents == null ? "not set" : rs(x.claimableCents)]),
             ];
       name = `${slug}-${pm.month}`;
       break;

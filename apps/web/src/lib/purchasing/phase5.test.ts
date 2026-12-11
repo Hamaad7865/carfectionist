@@ -19,20 +19,32 @@ describe("spendByMonth", () => {
 
 const ev = (over: Partial<CostEvent>): CostEvent => ({ productId: "p", productName: "Tyre", supplierId: "s1", oldCost: 100, newCost: 110, at: "2026-10-01", ...over });
 
-describe("price drift and alerts", () => {
-  it("measures first to latest cost per product, biggest drift first", () => {
-    const r = priceDrift([ev({ at: "2026-10-01", oldCost: 100, newCost: 105 }), ev({ at: "2026-12-01", oldCost: 105, newCost: 120 }), ev({ productId: "q", productName: "Valve", oldCost: 10, newCost: 9, at: "2026-11-01" })]);
-    expect(r[0]).toMatchObject({ productId: "p", firstCost: 100, latestCost: 120, driftPct: 20, changes: 2, series: [100, 105, 120] });
-    expect(r[1].driftPct).toBe(-10);
+describe("price drift and alerts (this supplier's own consecutive costs)", () => {
+  it("measures first to latest cost per product from the supplier's own bills, biggest drift first", () => {
+    const r = priceDrift([ev({ at: "2026-10-01", newCost: 100 }), ev({ at: "2026-11-01", newCost: 105 }), ev({ at: "2026-12-01", newCost: 120 }), ev({ productId: "q", productName: "Valve", newCost: 9, at: "2026-11-01" }), ev({ productId: "q", productName: "Valve", newCost: 10, at: "2026-12-01" })]);
+    expect(r[0]).toMatchObject({ productId: "p", firstCost: 100, latestCost: 120, driftPct: 20, changes: 3, series: [100, 105, 120] });
+    expect(r[1].driftPct).toBe(11.11);
   });
-  it("copes with a zero first cost", () => {
-    expect(priceDrift([ev({ oldCost: 0, newCost: 0 })])[0].driftPct).toBeNull();
-    expect(priceDrift([ev({ oldCost: 0, newCost: 50 })])[0]).toMatchObject({ firstCost: 50, driftPct: 0 });
+  it("a single bill has no drift", () => {
+    expect(priceDrift([ev({ newCost: 50 })])[0]).toMatchObject({ firstCost: 50, latestCost: 50, driftPct: 0, changes: 1 });
+    expect(priceDrift([ev({ newCost: 0 })])[0].driftPct).toBeNull();
   });
-  it("alerts only on rises since the date, flagging spikes over 10%", () => {
-    const r = priceIncreaseAlerts([ev({ oldCost: 100, newCost: 112, at: "2026-12-02" }), ev({ productId: "q", oldCost: 100, newCost: 105, at: "2026-12-03" }), ev({ productId: "r", oldCost: 100, newCost: 90, at: "2026-12-04" }), ev({ productId: "s", oldCost: 100, newCost: 200, at: "2026-06-01" }), ev({ productId: "t", oldCost: 0, newCost: 5, at: "2026-12-05" })], "2026-12-01");
-    expect(r.map((a) => [a.productId, a.pct, a.isSpike])).toEqual([["p", 12, true], ["q", 5, false]]);
-    expect(priceIncreaseAlerts([ev({ oldCost: 100, newCost: 110, at: "2026-12-02" })], "2026-12-01")[0].isSpike).toBe(false); // exactly +10%
+  it("does not blame the supplier for another supplier's price (old_cost is whoever set the cost before)", () => {
+    // A bills 100, B bills 90 (not in A's events), A bills 100 again: A's price never changed.
+    const aOnly = [ev({ at: "2026-10-01", oldCost: 0, newCost: 100 }), ev({ at: "2026-12-05", oldCost: 90, newCost: 100 })];
+    expect(priceIncreaseAlerts(aOnly, "2026-12-01")).toEqual([]);
+    expect(priceDrift(aOnly)[0].driftPct).toBe(0);
+  });
+  it("alerts on a real rise against the supplier's previous cost, flagging spikes over 10%", () => {
+    const events = [
+      ev({ productId: "p", at: "2026-10-01", newCost: 100 }), ev({ productId: "p", at: "2026-12-02", newCost: 112 }),
+      ev({ productId: "q", at: "2026-10-01", newCost: 100 }), ev({ productId: "q", at: "2026-12-03", newCost: 105 }),
+      ev({ productId: "r", at: "2026-10-01", newCost: 100 }), ev({ productId: "r", at: "2026-12-04", newCost: 90 }),
+      ev({ productId: "s", at: "2026-05-01", newCost: 100 }), ev({ productId: "s", at: "2026-06-01", newCost: 200 }),
+      ev({ productId: "t", at: "2026-12-05", newCost: 5 }),
+    ];
+    expect(priceIncreaseAlerts(events, "2026-12-01").map((a) => [a.productId, a.pct, a.isSpike])).toEqual([["p", 12, true], ["q", 5, false]]);
+    expect(priceIncreaseAlerts([ev({ at: "2026-10-01", newCost: 100 }), ev({ at: "2026-12-02", newCost: 110 })], "2026-12-01")[0].isSpike).toBe(false); // exactly +10%
   });
 });
 
@@ -47,6 +59,10 @@ describe("on-time delivery", () => {
       { expected: "2026-11-10", receivedAt: null },
     ]);
     expect(r).toEqual({ measured: 4, onTime: 2, late: 2, onTimePct: 50, avgDaysLate: 2 });
+  });
+  it("reads the received time as a Mauritius day: 01:00 Mauritius on the 12th is still the 11th in UTC but is one day late", () => {
+    const r = onTimeDelivery([{ expected: "2026-11-11", receivedAt: "2026-11-11T21:00:00Z" }]); // 01:00 on 12 Nov in Mauritius
+    expect(r).toMatchObject({ late: 1, onTime: 0, avgDaysLate: 1 });
   });
   it("has nothing to say with nothing measurable", () => {
     expect(onTimeDelivery([])).toEqual({ measured: 0, onTime: 0, late: 0, onTimePct: null, avgDaysLate: null });
@@ -82,7 +98,7 @@ describe("purchasesReport", () => {
   });
   it("lists bills with no company under their own heading, and the single company by name", () => {
     const r = purchasesReport("2026-12-01", "2026-12-31", rows, [], companies);
-    expect(r.byCompany[0].name).toBe("Not tagged to a company");
+    expect(r.byCompany[0]).toMatchObject({ name: "Company not set", companyNotSet: true, claimableCents: null });
     expect(r.bySupplier[0].label).toMatch(/typed in/);
     const one = purchasesReport("2026-12-01", "2026-12-31", rows, [], [companies[0]]);
     expect(one.byCompany[0]).toMatchObject({ name: "Garage", vatRegistered: true });
@@ -97,7 +113,7 @@ describe("purchasesReport", () => {
 });
 
 describe("jobMargin", () => {
-  const inv = (over = {}) => ({ id: "i1", kind: "invoice" as const, subtotalCents: 100_000, lines: [{ id: "l1", productId: "p1", title: "Tyre", qty: 2, netCents: 80_000, isService: false }, { id: "l2", productId: "wash", title: "Fitting", qty: 1, netCents: 20_000, isService: true }], ...over });
+  const inv = (over = {}) => ({ id: "i1", kind: "invoice" as const, subtotalCents: 100_000, lines: [{ id: "l1", productId: "p1", title: "Tyre", qty: 2, netCents: 80_000, isService: false, isStocked: true }, { id: "l2", productId: "wash", title: "Fitting", qty: 1, netCents: 20_000, isService: true, isStocked: false }], ...over });
   it("uses the recorded cost when there is one", () => {
     const r = jobMargin([inv()], [{ productId: "p1", qty: -2, unitCost: 300, refId: "i1", refLineId: "l1" }], {});
     expect(r).toMatchObject({ revenueCents: 100_000, recordedCostCents: 60_000, estimatedCostCents: 0, grossCents: 40_000, marginPct: 40, provisional: false });
@@ -114,6 +130,17 @@ describe("jobMargin", () => {
     expect(r.unknownRevenueCents).toBe(80_000);
     expect(r.unknownLines).toEqual(["Tyre"]);
     expect(r.provisional).toBe(true);
+  });
+  it("never estimates or flags a product that is not stocked (no movement to find, and the job card may carry it)", () => {
+    const notStocked = inv({ lines: [{ id: "l1", productId: "fee", title: "Disposal", qty: 1, netCents: 100_000, isService: false, isStocked: false }] });
+    const r = jobMargin([notStocked], [{ productId: "fee", qty: -1, unitCost: 40, refId: "job1", refLineId: null }], { fee: 40 });
+    expect(r.estimatedCostCents).toBe(0);
+    expect(r.unknownRevenueCents).toBe(0);
+    expect(r.recordedCostCents).toBe(4_000); // only the job-card consumption
+  });
+  it("scales unknown revenue by a whole-invoice discount", () => {
+    const discounted = inv({ subtotalCents: 80_000, lines: [{ id: "l1", productId: "p1", title: "Tyre", qty: 1, netCents: 100_000, isService: false, isStocked: true }] });
+    expect(jobMargin([discounted], [], {}).unknownRevenueCents).toBe(80_000);
   });
   it("adds job-card materials, nets credit notes and survives a zero-revenue job", () => {
     const r = jobMargin([inv({ lines: [] }), { id: "c1", kind: "credit_note", subtotalCents: 10_000, lines: [] }], [{ productId: "p2", qty: -1, unitCost: 12.5, refId: "job1", refLineId: null }], {});

@@ -27,7 +27,7 @@ export function JobMarginCard({ margin }: { margin: JobMargin }) {
             <AlertTriangle size={14} aria-hidden className="mt-1 shrink-0" />
             <span>
               Not final.
-              {margin.estimatedLines.length > 0 && ` ${formatMUR(margin.estimatedCostCents)} of the cost is estimated from the latest supplier bill (${margin.estimatedLines.join(", ")}).`}
+              {margin.estimatedLines.length > 0 && ` ${formatMUR(margin.estimatedCostCents)} of the cost is estimated at today's cost from the latest supplier bill (${margin.estimatedLines.join(", ")}).`}
               {margin.unknownLines.length > 0 && ` ${formatMUR(margin.unknownRevenueCents)} was sold with no cost on record (${margin.unknownLines.join(", ")}), so it counts as pure profit for now.`}
             </span>
           </p>

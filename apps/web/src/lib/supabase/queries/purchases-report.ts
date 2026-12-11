@@ -25,7 +25,8 @@ export async function getPurchasesMonth(requested: string | undefined): Promise<
   const { from, to } = monthRange(month);
 
   const [entities, supplierCols] = await Promise.all([
-    sb.from("legal_entities").select("id, legal_name, trading_name, vat_registered").eq("is_active", true),
+    // inactive companies too: a bill tagged to a company that was switched off must still land under its name
+    sb.from("legal_entities").select("id, legal_name, trading_name, vat_registered, is_active"),
     // the company column only exists after migration 20261211000040: fall back to untagged without it
     fetchAllRows<any>(() => sb.from("expenses").select("id, expense_date, supplier_id, amount, vat_amount, legal_entity_id, suppliers(name)").gte("expense_date", from).lte("expense_date", to)).then(
       (rows) => ({ rows, ready: true }),
@@ -42,7 +43,7 @@ export async function getPurchasesMonth(requested: string | undefined): Promise<
     id: e.id,
     date: e.expense_date,
     supplierId: e.supplier_id ?? null,
-    supplierName: e.suppliers?.name ?? "",
+    supplierName: e.suppliers?.name ?? "Unnamed supplier",
     companyId: e.legal_entity_id ?? null,
     netCents: rupeesToCents(Number(e.amount)),
     vatCents: rupeesToCents(Number(e.vat_amount)),

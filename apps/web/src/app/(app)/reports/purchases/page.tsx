@@ -24,7 +24,7 @@ export default async function PurchasesReportPage({ searchParams }: { searchPara
         <div>
           <Link href="/reports" className="inline-flex min-h-9 items-center gap-1.5 text-[13px] font-bold text-muted hover:text-ink"><ChevronLeft size={15} aria-hidden /> Reports</Link>
           <h1 className="mt-1 font-display text-[28px] font-extrabold tracking-[-0.02em] text-ink">Purchases · {monthLabel(data.month)}</h1>
-          <p className="mt-1 max-w-[560px] text-[13.5px] leading-6 text-muted">What you bought from suppliers, and the VAT you paid on it, company by company, for the VAT return.</p>
+          <p className="mt-1 max-w-[560px] text-[13.5px] leading-6 text-muted">Every expense of the month (supplier bills and costs you typed in), and the VAT paid on it, company by company, for the VAT return.</p>
         </div>
         <div className="flex flex-wrap gap-2">
           <Link href={`/reports/purchases?m=${prev}`} className={btn("ghost", "lg", "!h-11")}>← {monthLabel(prev)}</Link>
@@ -35,7 +35,7 @@ export default async function PurchasesReportPage({ searchParams }: { searchPara
       </header>
 
       <dl className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        {[["Bought (no VAT)", formatMUR(r.netCents)], ["VAT paid on it", formatMUR(r.vatCents)], ["Total", formatMUR(r.grossCents)], ["Bills", String(r.bills)]].map(([l, v]) => (
+        {[["Spent (no VAT)", formatMUR(r.netCents)], ["VAT paid on it", formatMUR(r.vatCents)], ["Total", formatMUR(r.grossCents)], ["Bills", String(r.bills)]].map(([l, v]) => (
           <div key={l} className="rounded-2xl border border-line bg-card p-4"><dt className="text-[12px] font-bold text-muted">{l}</dt><dd className="num mt-1.5 text-[20px] font-extrabold text-ink">{v}</dd></div>
         ))}
       </dl>
@@ -50,9 +50,9 @@ export default async function PurchasesReportPage({ searchParams }: { searchPara
                 <th scope="col" className="px-5 py-2.5 sm:px-6">Company</th><th scope="col" className="px-3 py-2.5 text-right">Bills</th><th scope="col" className="px-3 py-2.5 text-right">No VAT</th><th scope="col" className="px-3 py-2.5 text-right">VAT paid</th><th scope="col" className="px-5 py-2.5 text-right sm:px-6">Can claim</th></tr></thead>
               <tbody>{r.byCompany.map((c) => (
                 <tr key={c.companyId ?? "none"} className="border-b border-line last:border-b-0">
-                  <th scope="row" className="px-5 py-3 font-semibold text-body sm:px-6">{c.name}<span className="block text-[11.5px] font-medium text-muted">{c.vatRegistered ? "VAT registered" : "Not VAT registered: the VAT is a cost"}</span></th>
+                  <th scope="row" className="px-5 py-3 font-semibold text-body sm:px-6">{c.name}<span className="block text-[11.5px] font-medium text-muted">{c.companyNotSet ? "Company not set: allocate these bills before claiming any VAT" : c.vatRegistered ? "VAT registered" : "Not VAT registered: the VAT is a cost"}</span></th>
                   <td className="num px-3 py-3 text-right">{c.bills}</td><td className="num px-3 py-3 text-right">{formatMUR(c.netCents)}</td><td className="num px-3 py-3 text-right">{formatMUR(c.vatCents)}</td>
-                  <td className={cn("num px-5 py-3 text-right font-extrabold sm:px-6", c.claimableCents > 0 ? "text-good-ink" : "text-muted")}>{formatMUR(c.claimableCents)}</td>
+                  <td className={cn("num px-5 py-3 text-right font-extrabold sm:px-6", c.claimableCents == null ? "text-warn-ink" : c.claimableCents > 0 ? "text-good-ink" : "text-muted")}>{c.claimableCents == null ? "Not set" : formatMUR(c.claimableCents)}</td>
                 </tr>))}</tbody>
             </table>
           </div>

@@ -10,6 +10,8 @@ export interface JobInvoiceLine {
   qty: number;
   netCents: number;
   isService: boolean;
+  /** Only stocked products leave stock when sold, so only they have a recorded cost to find or estimate. */
+  isStocked: boolean;
 }
 
 export interface JobInvoice {
@@ -56,16 +58,16 @@ export function jobMargin(invoices: JobInvoice[], movements: JobMovement[], late
   for (const inv of invoices) {
     const sign = inv.kind === "credit_note" ? -1 : 1;
     revenue += sign * inv.subtotalCents;
+    // a whole-invoice discount lowers what every line really brought in
+    const lineTotal = inv.lines.reduce((s, l) => s + l.netCents, 0);
+    const discountFactor = lineTotal > 0 ? inv.subtotalCents / lineTotal : 1;
     const mine = bySource.get(inv.id) ?? [];
     for (const m of mine) recorded += movementCostCents(m);
     for (const line of inv.lines) {
-      if (line.isService || !line.productId) {
-        if (!line.productId && !line.isService) {
-          unknownRevenue += sign * line.netCents;
-          unknownLines.push(line.title);
-        }
-        continue;
-      }
+      // services, typed-in lines and products that are not stocked leave no stock movement and have no
+      // goods cost to look for: they are not "unknown", and they are never estimated (that would double count
+      // anything also consumed on the job card)
+      if (line.isService || !line.productId || !line.isStocked) continue;
       const lineMoves = mine.filter((m) => m.refLineId === line.id || (m.refLineId == null && m.productId === line.productId));
       const hasRecorded = lineMoves.some((m) => m.unitCost > 0);
       if (hasRecorded || sign === -1) continue;
@@ -74,7 +76,7 @@ export function jobMargin(invoices: JobInvoice[], movements: JobMovement[], late
         estimated += roundHalfAway(line.qty * billCost * 100);
         estimatedLines.push(line.title);
       } else {
-        unknownRevenue += line.netCents;
+        unknownRevenue += Math.round(line.netCents * discountFactor);
         unknownLines.push(line.title);
       }
     }

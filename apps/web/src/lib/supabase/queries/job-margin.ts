@@ -13,7 +13,7 @@ export async function getJobMargin(jobId: string): Promise<JobMargin | null> {
   const sb = await createClient();
   const { data: docs, error } = await sb
     .from("documents")
-    .select("id, doc_type, subtotal_excl, lines:document_lines(id, product_id, title, qty, line_total_excl, products(kind))")
+    .select("id, doc_type, subtotal_excl, lines:document_lines(id, product_id, title, qty, line_total_excl, products(kind, is_stocked))")
     .eq("job_id", jobId)
     .in("doc_type", ["invoice", "credit_note"])
     .in("status", ["issued", "partly_paid", "paid"]);
@@ -31,6 +31,7 @@ export async function getJobMargin(jobId: string): Promise<JobMargin | null> {
       qty: Number(l.qty),
       netCents: rupeesToCents(Number(l.line_total_excl)),
       isService: l.products?.kind === "service",
+      isStocked: l.products?.is_stocked === true,
     })),
   }));
   const ids = invoices.map((i) => i.id);

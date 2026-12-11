@@ -2,6 +2,7 @@
 // price has drifted, on-time delivery, whether another supplier sells the same product cheaper, and the
 // price-increase alerts. The queries live in lib/supabase/queries/supplier-profile.ts.
 import { PRICE_SPIKE_PCT } from "@/lib/invoice-reader/review-math";
+import { muDate } from "@/lib/mu-date";
 
 export interface SpendBill {
   /** "yyyy-mm-dd" */
@@ -64,7 +65,9 @@ export function priceDrift(events: CostEvent[]): PriceDrift[] {
   return [...by.values()]
     .map((list) => {
       const sorted = [...list].sort((a, b) => a.at.localeCompare(b.at));
-      const first = sorted[0].oldCost > 0 ? sorted[0].oldCost : sorted[0].newCost;
+      // old_cost on a history row is the product's cost whoever set it, so it is NOT this supplier's previous
+      // price. This supplier's price series is its own consecutive new_cost values.
+      const first = sorted[0].newCost;
       const latest = sorted[sorted.length - 1];
       return {
         productId: latest.productId,
@@ -73,7 +76,7 @@ export function priceDrift(events: CostEvent[]): PriceDrift[] {
         latestCost: latest.newCost,
         driftPct: first > 0 ? round2(((latest.newCost - first) / first) * 100) : null,
         changes: sorted.length,
-        series: [first, ...sorted.map((e) => e.newCost)],
+        series: sorted.map((e) => e.newCost),
         latestAt: latest.at,
       };
     })
@@ -92,11 +95,19 @@ export interface PriceAlert {
 
 /** Cost rises since `sinceIso`, biggest first. A rise over PRICE_SPIKE_PCT is a spike. */
 export function priceIncreaseAlerts(events: CostEvent[], sinceIso: string): PriceAlert[] {
-  return events
-    .filter((e) => e.at >= sinceIso && e.oldCost > 0 && e.newCost > e.oldCost)
+  // compare each bill's cost with the SAME supplier's previous cost for that product; a first-ever bill has none
+  const prevCost = new Map<string, number>();
+  const withBaseline: (CostEvent & { baseline: number })[] = [];
+  for (const e of [...events].sort((a, b) => a.at.localeCompare(b.at))) {
+    const before = prevCost.get(e.productId);
+    if (before != null) withBaseline.push({ ...e, baseline: before });
+    prevCost.set(e.productId, e.newCost);
+  }
+  return withBaseline
+    .filter((e) => e.at >= sinceIso && e.baseline > 0 && e.newCost > e.baseline)
     .map((e) => {
-      const pct = round2(((e.newCost - e.oldCost) / e.oldCost) * 100);
-      return { productId: e.productId, productName: e.productName, oldCost: e.oldCost, newCost: e.newCost, pct, at: e.at, isSpike: pct > PRICE_SPIKE_PCT };
+      const pct = round2(((e.newCost - e.baseline) / e.baseline) * 100);
+      return { productId: e.productId, productName: e.productName, oldCost: e.baseline, newCost: e.newCost, pct, at: e.at, isSpike: pct > PRICE_SPIKE_PCT };
     })
     .sort((a, b) => b.pct - a.pct || b.at.localeCompare(a.at));
 }
@@ -125,7 +136,8 @@ export function onTimeDelivery(orders: Delivery[]): OnTime {
   let lateDays = 0;
   for (const o of orders) {
     if (!o.expected || !o.receivedAt) continue;
-    const days = Math.round((Date.parse(`${o.receivedAt.slice(0, 10)}T00:00:00Z`) - Date.parse(`${o.expected}T00:00:00Z`)) / 86_400_000);
+    // the promised day is a Mauritius calendar day, so the received time is read as one (UTC+4), not as UTC
+    const days = Math.round((Date.parse(`${muDate(o.receivedAt)}T00:00:00Z`) - Date.parse(`${o.expected}T00:00:00Z`)) / 86_400_000);
     if (days <= 0) onTime += 1;
     else {
       late += 1;
@@ -171,6 +183,7 @@ export function cheaperElsewhere(supplierId: string, costs: LatestCost[], todayI
   const mine = [...latest.values()].filter((c) => c.supplierId === supplierId && c.cost > 0);
   const out: CheaperOption[] = [];
   for (const m of mine) {
+    if (m.at < cutoff) continue; // this supplier's own cost is old too: an old price says little about today
     const others = [...latest.values()].filter((c) => c.productId === m.productId && c.supplierId !== supplierId && c.supplierId != null && c.cost > 0 && c.at >= cutoff);
     const best = others.sort((a, b) => a.cost - b.cost || a.supplierName.localeCompare(b.supplierName))[0];
     if (best && best.cost < m.cost) {

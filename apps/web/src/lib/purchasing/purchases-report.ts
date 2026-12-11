@@ -41,8 +41,11 @@ export interface CompanyVat {
   netCents: number;
   /** Input VAT paid on the bills. */
   vatCents: number;
-  /** Input VAT the company may claim: the VAT if it is VAT-registered, else 0 (for it VAT is just a cost). */
-  claimableCents: number;
+  /** Input VAT the company may claim: the VAT if it is VAT-registered, else 0 (for it VAT is just a cost).
+   *  null when the bills are not tagged to a company in a shop with several: it cannot be said whose VAT it is. */
+  claimableCents: number | null;
+  /** Bills with no company in a multi-company shop. Allocate them before claiming. */
+  companyNotSet: boolean;
   bills: number;
 }
 
@@ -60,7 +63,7 @@ export function purchasesReport(from: string, to: string, expenses: PurchaseExpe
   const inRange = expenses.filter((e) => e.date >= from && e.date <= to);
   const supplier = new Map<string, SpendRow>();
   const company = new Map<string, CompanyVat>();
-  const defaultCompanyName = companies.length === 1 ? companies[0].name : "Not tagged to a company";
+  const defaultCompanyName = companies.length === 1 ? companies[0].name : "Company not set";
   let net = 0;
   let vat = 0;
   for (const e of inRange) {
@@ -82,7 +85,8 @@ export function purchasesReport(from: string, to: string, expenses: PurchaseExpe
       vatRegistered: meta ? meta.vatRegistered : companies.length === 1 ? companies[0].vatRegistered : false,
       netCents: 0,
       vatCents: 0,
-      claimableCents: 0,
+      claimableCents: 0 as number | null,
+      companyNotSet: !meta && companies.length !== 1,
       bills: 0,
     };
     c.netCents += e.netCents;
@@ -90,7 +94,7 @@ export function purchasesReport(from: string, to: string, expenses: PurchaseExpe
     c.bills += 1;
     company.set(cKey, c);
   }
-  for (const c of company.values()) c.claimableCents = c.vatRegistered ? c.vatCents : 0;
+  for (const c of company.values()) c.claimableCents = c.companyNotSet ? null : c.vatRegistered ? c.vatCents : 0;
 
   const category = new Map<string, SpendRow>();
   for (const l of lines) {
