@@ -24,6 +24,7 @@ export default async function PurchasesPage({ searchParams }: { searchParams: Pr
         <Link href="/purchases" className={tabCls(tab === "expenses")}>Expenses</Link>
         <Link href="/purchases?tab=orders" className={tabCls(tab === "orders")}>Purchase orders</Link>
         <Link href="/purchases/invoices" className={tabCls(false)}>Supplier invoices</Link>
+        <Link href="/purchases/bills" className={tabCls(false)}>Bills to pay</Link>
         <div className="flex-1" />
         {tab === "expenses" && <NewExpenseForm today={today} />}
       </div>

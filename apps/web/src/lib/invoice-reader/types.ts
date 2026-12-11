@@ -1,5 +1,6 @@
 export type InvoiceDocumentType =
   | "supplier_invoice"
+  | "credit_note"
   | "receipt"
   | "delivery_note"
   | "quote"

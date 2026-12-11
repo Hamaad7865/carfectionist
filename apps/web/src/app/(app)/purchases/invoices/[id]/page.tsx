@@ -17,9 +17,12 @@ export default async function SupplierInvoiceDetailPage({
   if (!invoice) notFound();
   return (
     <div className="p-4 sm:p-6">
+      {/* keyed by status: after the reader finishes (or a confirm) the form starts again from the saved values */}
       <SupplierInvoiceReview
+        key={`${invoice.id}:${invoice.status}`}
         invoice={invoice}
         canConfirm={session.role === "owner" || session.role === "manager"}
+        isOwner={session.role === "owner"}
         readerConfigured={isGeminiInvoiceReaderConfigured()}
       />
     </div>

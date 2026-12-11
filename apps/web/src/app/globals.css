@@ -51,6 +51,17 @@
   --color-rose: #d63b50;
   --color-pink: #ff5468;
 
+  /* status inks and soft washes for the newer screens (supplier bills, P&L, bills to pay).
+     New names only, so nothing that exists today changes. Inks pass 4.5:1 on their wash. */
+  --color-good-ink: #05654a;
+  --color-good-soft: #dff5ec;
+  --color-warn-ink: #7a5200;
+  --color-warn-soft: #fff1cc;
+  --color-bad-ink: #a1202f;
+  --color-bad-soft: #fde6ea;
+  --color-info-ink: #124aa6;
+  --color-info-soft: #e4efff;
+
   /* fonts */
   --font-sans: var(--font-manrope), system-ui, sans-serif;
   --font-display: var(--font-archivo), var(--font-manrope), sans-serif;
@@ -127,6 +138,14 @@
   --color-mint: #2cc794;
   --color-amber-ink: #e3b453;
   --color-rose: #f0687b;
+  --color-good-ink: #5fd9ad;
+  --color-good-soft: rgba(44, 199, 148, 0.14);
+  --color-warn-ink: #f0c361;
+  --color-warn-soft: rgba(245, 166, 35, 0.15);
+  --color-bad-ink: #ff93a1;
+  --color-bad-soft: rgba(240, 104, 123, 0.15);
+  --color-info-ink: #9cc9ff;
+  --color-info-soft: rgba(94, 168, 255, 0.15);
 }
 :root[data-theme="dark"] body {
   background: var(--color-app);

@@ -32,11 +32,19 @@ export const supplierInvoiceDraftSchema = z
     invoiceNumber: z.string().trim().min(1),
     invoiceDate,
     currency: z.literal("MUR"),
+    /** The purchase order this bill was matched to. undefined = leave as is; null = clear it. */
+    purchaseOrderId: z.string().uuid().nullable().optional(),
+    /** The company billed (a shop with several companies). undefined = leave as is; null = clear it. */
+    legalEntityId: z.string().uuid().nullable().optional(),
     pricesIncludeVat: z.boolean(),
     subtotalCents: z.number().int().nonnegative().max(99_999_999_999),
     vatCents: z.number().int().nonnegative().max(99_999_999_999),
     totalCents: z.number().int().nonnegative().max(99_999_999_999),
     lines: z.array(supplierInvoiceLineDraftSchema).min(1).max(500),
+    /** Pricing step: new VAT-exclusive selling prices (cents) to apply once the bill is recorded. */
+    priceChanges: z.array(z.object({ productId: z.string().uuid(), newPriceCents: z.number().int().positive().max(99_999_999_99), newStoredCents: z.number().int().positive().max(99_999_999_99).optional() })).max(200).optional(),
+    /** Stock step: move the bill's stocked lines in (invoice) or out (credit note) at this location. Off by default. */
+    stock: z.object({ locationId: z.string().uuid() }).optional(),
   })
   .superRefine((input, context) => {
     const lineIds = input.lines.map((line) => line.id);

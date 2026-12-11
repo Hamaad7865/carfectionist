@@ -4,6 +4,15 @@ import { muToday } from "@/lib/mu-date";
 import { rupeesToCents } from "@/lib/money";
 import { invoiceExtractionSchema } from "@/lib/invoice-reader/schema";
 import type { InvoiceExtraction, InvoiceReaderWarning } from "@/lib/invoice-reader/types";
+import {
+  billKindOf,
+  billedInMonth,
+  marginAfter,
+  priceChange,
+  sellingPriceExVat,
+  type BillKey,
+  type BillKind,
+} from "@/lib/invoice-reader/review-math";
 
 export type SupplierInvoiceStatus =
   | "processing"
@@ -24,6 +33,11 @@ export interface SupplierInvoiceListRow {
   lineCount: number;
   increases: number;
   averageIncreasePct: number | null;
+  /** Lines whose cost rose by more than PRICE_SPIKE_PCT. */
+  spikes: number;
+  /** Matched lines whose margin would fall under the target after the new cost. */
+  belowTarget: number;
+  kind: BillKind;
   warningCount: number;
   createdAt: string;
   error: string | null;
@@ -31,10 +45,16 @@ export interface SupplierInvoiceListRow {
 }
 
 export interface SupplierInvoiceStats {
-  thisMonth: number;
+  /** Confirmed bills dated this month, credit notes taken off. */
+  billedThisMonthCents: number;
+  billedThisMonthCount: number;
+  /** Cost increases found on bills still waiting for review. */
   increases: number;
   averageIncreasePct: number | null;
+  /** Lines on bills still waiting for review that would sit under the target margin. */
+  marginAtRisk: number;
   awaitingReview: number;
+  targetMarginPct: number;
 }
 
 export interface SupplierInvoiceListData {
@@ -68,17 +88,41 @@ export async function getSupplierInvoices(): Promise<SupplierInvoiceListData> {
   const { data, error } = await sb
     .from("supplier_invoices")
     .select(
-      "id, supplier_id, invoice_number, invoice_date, status, total, created_at, warnings, error, document_type, suppliers(name), lines:supplier_invoice_lines(unit_cost, previous_cost)",
+      "id, supplier_id, invoice_number, invoice_date, status, total, created_at, warnings, error, document_type, suppliers(name), lines:supplier_invoice_lines(unit_cost, previous_cost, product_id, products(selling_price, price_includes_vat, vat_rate))",
     )
     .order("created_at", { ascending: false })
     .limit(200);
   if (error) throw new Error(error.message);
+  const { data: settings } = await sb
+    .from("business_settings")
+    .select("supplier_invoice_target_margin_pct, vat_rate")
+    .maybeSingle();
+  const targetMarginPct = Number(settings?.supplier_invoice_target_margin_pct ?? 30);
+  const defaultVat = Number(settings?.vat_rate ?? 15);
 
   const rows = (data ?? []).map((row: any): SupplierInvoiceListRow => { // eslint-disable-line @typescript-eslint/no-explicit-any
-    const lines = (row.lines ?? []) as Array<{ unit_cost: string | number; previous_cost: string | number | null }>;
-    const deltas = lines
-      .filter((line) => line.previous_cost != null && Number(line.previous_cost) > 0 && Number(line.unit_cost) > Number(line.previous_cost))
-      .map((line) => ((Number(line.unit_cost) - Number(line.previous_cost)) / Number(line.previous_cost)) * 100);
+    const lines = (row.lines ?? []) as Array<{
+      unit_cost: string | number;
+      previous_cost: string | number | null;
+      product_id: string | null;
+      products: { selling_price: string | number; price_includes_vat: boolean | null; vat_rate: string | number | null } | null;
+    }>;
+    const isCredit = billKindOf(row.document_type) === "credit_note";
+    // A credit note's prices are what the returned goods cost, not a supplier price rise.
+    const changes = (isCredit ? [] : lines).map((line) =>
+      priceChange(line.previous_cost == null ? null : Number(line.previous_cost), Number(line.unit_cost)),
+    );
+    const increased = changes.filter((change) => change.direction === "increase" && change.pct != null);
+    const belowTarget = (isCredit ? [] : lines).filter((line) => {
+      if (!line.product_id || !line.products) return false;
+      const vat = line.products.vat_rate == null ? defaultVat : Number(line.products.vat_rate);
+      const selling = sellingPriceExVat(
+        Number(line.products.selling_price),
+        line.products.price_includes_vat === true,
+        vat,
+      );
+      return marginAfter(selling, Number(line.unit_cost), targetMarginPct).belowTarget;
+    }).length;
     return {
       id: String(row.id),
       supplierId: row.supplier_id ?? null,
@@ -88,10 +132,13 @@ export async function getSupplierInvoices(): Promise<SupplierInvoiceListData> {
       status: row.status as SupplierInvoiceStatus,
       totalCents: row.total == null ? null : rupeesToCents(Number(row.total)),
       lineCount: lines.length,
-      increases: deltas.length,
-      averageIncreasePct: deltas.length
-        ? Math.round((deltas.reduce((sum, value) => sum + value, 0) / deltas.length) * 100) / 100
+      increases: increased.length,
+      averageIncreasePct: increased.length
+        ? Math.round((increased.reduce((sum, change) => sum + (change.pct ?? 0), 0) / increased.length) * 100) / 100
         : null,
+      spikes: increased.filter((change) => change.isSpike).length,
+      belowTarget,
+      kind: billKindOf(row.document_type),
       warningCount: parseInvoiceWarnings(row.warnings).length,
       createdAt: row.created_at,
       error: row.error ?? null,
@@ -99,21 +146,32 @@ export async function getSupplierInvoices(): Promise<SupplierInvoiceListData> {
     };
   });
 
-  const thisMonth = muToday().slice(0, 7);
-  const increases = rows.reduce((sum, row) => sum + row.increases, 0);
-  const changed = rows.flatMap((row) =>
-    row.averageIncreasePct == null ? [] : [{ pct: row.averageIncreasePct, weight: row.increases }],
+  // Figures on the stat strip describe what is still to do (bills waiting for review),
+  // plus what has been billed this month. They are real counts, never a 0.0% placeholder.
+  const waiting = rows.filter((row) => row.status === "needs_review");
+  const increases = waiting.reduce((sum, row) => sum + row.increases, 0);
+  const weighted = waiting.reduce((sum, row) => sum + (row.averageIncreasePct ?? 0) * row.increases, 0);
+  const billed = billedInMonth(
+    rows.map((row) => ({
+      kind: row.kind,
+      status: row.status,
+      invoiceDate: row.invoiceDate,
+      createdAt: row.createdAt,
+      totalCents: row.totalCents,
+    })),
+    muToday().slice(0, 7),
   );
-  const totalChanged = changed.reduce((sum, row) => sum + row.weight, 0);
-  const weightedChange = changed.reduce((sum, row) => sum + row.pct * row.weight, 0);
 
   return {
     rows,
     stats: {
-      thisMonth: rows.filter((row) => (row.invoiceDate ?? row.createdAt.slice(0, 10)).startsWith(thisMonth)).length,
+      billedThisMonthCents: billed.totalCents,
+      billedThisMonthCount: billed.count,
       increases,
-      averageIncreasePct: totalChanged ? Math.round((weightedChange / totalChanged) * 100) / 100 : null,
+      averageIncreasePct: increases ? Math.round((weighted / increases) * 100) / 100 : null,
+      marginAtRisk: waiting.reduce((sum, row) => sum + row.belowTarget, 0),
       awaitingReview: rows.filter((row) => row.status === "needs_review" || row.status === "failed").length,
+      targetMarginPct,
     },
   };
 }
@@ -141,6 +199,15 @@ export interface ProductMatchOption {
   costPrice: number;
   sellingPrice: number;
   vatRate: number;
+  isStocked: boolean;
+  /** The catalogue stores this product's SHELF (VAT-inclusive) price. */
+  priceIncludesVat: boolean;
+}
+
+export interface StockLocationOption {
+  id: string;
+  name: string;
+  isDefault: boolean;
 }
 
 export interface SupplierInvoiceLineRow {
@@ -162,6 +229,9 @@ export interface SupplierInvoiceLineRow {
 export interface SupplierInvoiceDetail {
   id: string;
   status: SupplierInvoiceStatus;
+  kind: BillKind;
+  /** Other confirmed / in-review bills, for live duplicate detection while editing. */
+  peers: BillKey[];
   documentType: string | null;
   supplierId: string | null;
   invoiceNumber: string | null;
@@ -173,6 +243,10 @@ export interface SupplierInvoiceDetail {
   totalCents: number | null;
   rawExtraction: InvoiceExtraction | null;
   warnings: InvoiceReaderWarning[];
+  /** The purchase order this bill is matched to (migration 20261211000020); null before it or when none. */
+  purchaseOrderId: string | null;
+  /** False until migration 20261211000020 has run: the purchase-order check is hidden then. */
+  poColumnReady: boolean;
   error: string | null;
   engine: string | null;
   model: string | null;
@@ -184,11 +258,20 @@ export interface SupplierInvoiceDetail {
   suppliers: SupplierOption[];
   products: ProductMatchOption[];
   targetMarginPct: number;
+  locations: StockLocationOption[];
+  /** Companies the bill can be billed to (only offered when the shop has more than one). */
+  companies: { id: string; name: string; isDefault: boolean }[];
+  /** The company this bill is tagged to; null before the tag column exists or when none. */
+  legalEntityId: string | null;
+  /** False until migration 20261211000040 has run: the company choice is hidden then. */
+  companyColumnReady: boolean;
+  /** Stock already moved for this bill: "in" received, "out" taken out (credit note). null = not yet. */
+  stockMoved: "in" | "out" | null;
 }
 
 export async function getSupplierInvoiceDetail(id: string): Promise<SupplierInvoiceDetail | null> {
   const sb = await createClient();
-  const [invoiceResult, suppliersResult, productsResult, settingsResult] = await Promise.all([
+  const [invoiceResult, suppliersResult, productsResult, settingsResult, peersResult] = await Promise.all([
     sb
       .from("supplier_invoices")
       .select(
@@ -203,7 +286,7 @@ export async function getSupplierInvoiceDetail(id: string): Promise<SupplierInvo
         sb
           .from("products")
           .select(
-            "id, name, sku, barcode, unit, cost_price, selling_price, vat_rate, price_includes_vat",
+            "id, name, sku, barcode, unit, cost_price, selling_price, vat_rate, price_includes_vat, is_stocked",
           )
           .eq("is_active", true),
       "id",
@@ -212,6 +295,23 @@ export async function getSupplierInvoiceDetail(id: string): Promise<SupplierInvo
       .from("business_settings")
       .select("supplier_invoice_target_margin_pct, vat_rate")
       .maybeSingle(),
+    sb
+      .from("supplier_invoices")
+      .select("id, status, document_type, supplier_id, invoice_number, invoice_date, total")
+      .in("status", ["confirmed", "needs_review"])
+      .neq("id", id)
+      .order("created_at", { ascending: false })
+      .limit(3000),
+  ]);
+  if (peersResult.error) throw new Error(peersResult.error.message);
+  const [locationsResult, stockEvents] = await Promise.all([
+    sb.from("stock_locations").select("id, name, is_default").order("name"),
+    // Was this bill's stock moved? A received receipt order tied to it (in), or movements carrying its credit-note
+    // note (out). Not the audit log: managers cannot read it.
+    Promise.all([
+      sb.from("purchase_orders").select("id").eq("supplier_invoice_id", id).eq("status", "received").limit(1),
+      sb.from("stock_movements").select("id").like("note", `%[${id.slice(0, 8)}]`).limit(1),
+    ]),
   ]);
 
   if (invoiceResult.error) throw new Error(invoiceResult.error.message);
@@ -233,6 +333,8 @@ export async function getSupplierInvoiceDetail(id: string): Promise<SupplierInvo
       costPrice: Number(row.cost_price),
       sellingPrice: row.price_includes_vat === true ? storedSelling / (1 + vat / 100) : storedSelling,
       vatRate: vat,
+      isStocked: row.is_stocked === true,
+      priceIncludesVat: row.price_includes_vat === true,
     };
   });
 
@@ -243,10 +345,26 @@ export async function getSupplierInvoiceDetail(id: string): Promise<SupplierInvo
   if (signed.error) throw new Error(signed.error.message);
   const byPath = new Map((signed.data ?? []).map((item) => [item.path, item.signedUrl]));
 
+  // its own read: the column only exists once migration 20261211000020 has run
+  const poRead = await sb.from("supplier_invoices").select("purchase_order_id").eq("id", id).maybeSingle();
+  const companyRead = await sb.from("supplier_invoices").select("legal_entity_id").eq("id", id).maybeSingle();
+  const companiesRead = await sb.from("legal_entities").select("id, legal_name, trading_name, is_default").eq("is_active", true).order("sort_order");
+  const purchaseOrderId = poRead.error ? null : ((poRead.data as { purchase_order_id: string | null } | null)?.purchase_order_id ?? null);
+
   const parsedExtraction = invoiceExtractionSchema.safeParse(invoice.raw_extraction);
   return {
     id: invoice.id,
     status: invoice.status as SupplierInvoiceStatus,
+    kind: billKindOf(invoice.document_type),
+    peers: ((peersResult.data ?? []) as any[]).map((row: any): BillKey => ({ // eslint-disable-line @typescript-eslint/no-explicit-any
+      id: row.id,
+      kind: billKindOf(row.document_type),
+      status: row.status,
+      supplierId: row.supplier_id ?? null,
+      invoiceNumber: row.invoice_number ?? null,
+      invoiceDate: row.invoice_date ?? null,
+      totalCents: row.total == null ? null : rupeesToCents(Number(row.total)),
+    })),
     documentType: invoice.document_type ?? null,
     supplierId: invoice.supplier_id ?? null,
     invoiceNumber: invoice.invoice_number ?? null,
@@ -258,6 +376,8 @@ export async function getSupplierInvoiceDetail(id: string): Promise<SupplierInvo
     totalCents: invoice.total == null ? null : rupeesToCents(Number(invoice.total)),
     rawExtraction: parsedExtraction.success ? parsedExtraction.data : null,
     warnings: parseInvoiceWarnings(invoice.warnings),
+    purchaseOrderId,
+    poColumnReady: !poRead.error,
     error: invoice.error ?? null,
     engine: invoice.engine ?? null,
     model: invoice.model ?? null,
@@ -296,6 +416,11 @@ export async function getSupplierInvoiceDetail(id: string): Promise<SupplierInvo
     })),
     products,
     targetMarginPct: Number(settingsResult.data?.supplier_invoice_target_margin_pct ?? 30),
+    companies: ((companiesRead.data ?? []) as any[]).map((c: any) => ({ id: c.id, name: c.trading_name || c.legal_name, isDefault: c.is_default === true })), // eslint-disable-line @typescript-eslint/no-explicit-any
+    legalEntityId: companyRead.error ? null : ((companyRead.data as { legal_entity_id: string | null } | null)?.legal_entity_id ?? null),
+    companyColumnReady: !companyRead.error,
+    locations: ((locationsResult.data ?? []) as any[]).map((l: any): StockLocationOption => ({ id: l.id, name: l.name, isDefault: l.is_default === true })), // eslint-disable-line @typescript-eslint/no-explicit-any
+    stockMoved: (stockEvents[0].data ?? []).length > 0 ? "in" : (stockEvents[1].data ?? []).length > 0 ? "out" : null,
   };
 }
 
