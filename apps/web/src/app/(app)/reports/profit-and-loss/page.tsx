@@ -14,7 +14,7 @@ export default async function ProfitAndLossPage({ searchParams }: { searchParams
   const tab: PnlTab = sp.tab === "products" || sp.tab === "breakdowns" ? sp.tab : "overview";
   const data = await getPnlPageData(sp.m);
   return (
-    <div className="mx-auto flex w-full max-w-[1180px] flex-col gap-6 p-4 sm:p-6">
+    <div className="mx-auto flex w-full max-w-[1180px] flex-col gap-6 p-4 sm:p-7">
       <PnlNav month={data.month} currentMonth={data.currentMonth} tab={tab} />
       {tab === "overview" && <OverviewTab data={data} />}
       {tab === "products" && (

@@ -6,8 +6,8 @@ import { pctLabel } from "./format";
 function Bars({ title, hint, rows, empty }: { title: string; hint?: string; rows: GroupRow[]; empty?: string }) {
   const max = Math.max(1, ...rows.map((r) => Math.abs(r.grossCents)));
   return (
-    <section className="rounded-3xl border border-line bg-card p-5 sm:p-6">
-      <h3 className="font-display text-[17px] font-bold text-ink">{title}</h3>
+    <section className="pnl-rise rounded-2xl border border-line bg-card shadow-[0_1px_2px_rgba(16,24,40,0.04)] px-6 pb-6 pt-5">
+      <h3 className="text-[17px] font-semibold text-ink">{title}</h3>
       {hint && <p className="mt-1 text-[12.5px] text-muted">{hint}</p>}
       {rows.length === 0 ? (
         <p className="mt-4 text-[13px] text-muted">{empty ?? "Nothing to show this month."}</p>
@@ -20,7 +20,7 @@ function Bars({ title, hint, rows, empty }: { title: string; hint?: string; rows
                 <span className="num shrink-0 text-[13.5px] font-extrabold text-ink">{formatMUR(row.grossCents)}</span>
               </div>
               <div className="mt-1.5 h-[7px] overflow-hidden rounded bg-band" aria-hidden>
-                <div className={cn("h-full rounded", row.grossCents < 0 ? "bg-rose" : "bg-mint")} style={{ width: `${Math.max(2, (Math.abs(row.grossCents) / max) * 100)}%` }} />
+                <div className={cn("h-full rounded", row.grossCents < 0 ? "bg-rose" : "bg-brand")} style={{ width: `${Math.max(2, (Math.abs(row.grossCents) / max) * 100)}%` }} />
               </div>
               <p className="num mt-1 text-[11.5px] text-muted">
                 Sales {formatMUR(row.revenueCents)} · cost {formatMUR(row.costCents)} · {pctLabel(row.marginPct)} margin
@@ -36,10 +36,10 @@ function Bars({ title, hint, rows, empty }: { title: string; hint?: string; rows
 function ExpenseTable({ title, rows }: { title: string; rows: ExpenseGroup[] }) {
   const total = rows.reduce((s, r) => s + r.totalCents, 0);
   return (
-    <section className="overflow-hidden rounded-3xl border border-line bg-card">
-      <h3 className="px-5 pt-5 font-display text-[17px] font-bold text-ink sm:px-6">{title}</h3>
+    <section className="pnl-rise rounded-2xl border border-line bg-card shadow-[0_1px_2px_rgba(16,24,40,0.04)] overflow-hidden pt-5">
+      <h3 className="px-6 text-[17px] font-semibold text-ink">{title}</h3>
       {rows.length === 0 ? (
-        <p className="px-5 pb-5 pt-3 text-[13px] text-muted sm:px-6">No bills this month.</p>
+        <p className="px-6 pb-5 pt-3 text-[13px] text-muted">No bills this month.</p>
       ) : (
         <div className="mt-3 overflow-x-auto">
           <table className="w-full min-w-[420px] text-left text-[13px]">
@@ -79,8 +79,8 @@ function ExpenseTable({ title, rows }: { title: string; rows: ExpenseGroup[] }) 
 export function BreakdownsTab({ result }: { result: PnlResult }) {
   const c = result.cuts;
   return (
-    <div className="flex flex-col gap-6">
-      <div className="grid gap-6 lg:grid-cols-2">
+    <div className="flex flex-col gap-4">
+      <div className="grid gap-4 lg:grid-cols-2">
         <Bars title="Products and services" hint="Gross profit: sales minus what the goods cost." rows={c.byKind} />
         {c.byCompany ? (
           <Bars
@@ -96,7 +96,7 @@ export function BreakdownsTab({ result }: { result: PnlResult }) {
         <Bars title="Top 10 customers" hint="Biggest gross profit first." rows={c.byCustomer} />
         {c.byCompany && <Bars title="By staff member" hint="Who issued the invoices." rows={c.byStaff} />}
       </div>
-      <div className="grid gap-6 lg:grid-cols-2">
+      <div className="grid gap-4 lg:grid-cols-2">
         <ExpenseTable title="Bills by category" rows={c.expensesByCategory} />
         <ExpenseTable title="Bills by supplier" rows={c.expensesBySupplier} />
       </div>
