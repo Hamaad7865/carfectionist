@@ -4,6 +4,7 @@ import { hasModule } from "@/lib/auth/roles";
 import { createClient } from "@/lib/supabase/server";
 import { logAudit } from "@/lib/supabase/audit";
 import { getPnlMonth } from "@/lib/supabase/queries/pnl";
+import { getSupplierStatement } from "@/lib/supabase/queries/bills";
 import { pnlProductRows, pnlSummaryRows } from "@/lib/pnl/csv";
 
 function cell(v: string | number): string {
@@ -57,6 +58,21 @@ export async function GET(req: Request, { params }: { params: Promise<{ slug: st
         rows = [["Date", "Document", "Customer", "Method", "Amount (Rs)"], ...pays.map((p) => [p.date, p.number ?? "", p.customer ?? "", p.method, rs(p.amountCents)])];
       }
       name = "payments";
+      break;
+    }
+    case "supplier-statement": {
+      if (!hasModule(session.role, session.modules, "/purchases")) return new Response("Unauthorized", { status: 401 });
+      const s = url.searchParams.get("s") ?? "";
+      if (!/^[0-9a-f-]{36}$/i.test(s)) return new Response("Unknown supplier", { status: 404 });
+      const st = await getSupplierStatement(s);
+      if (!st) return new Response("Unknown supplier", { status: 404 });
+      rows = [
+        ["Supplier statement", st.supplier.name],
+        ["Date", "Bill", "Status", "Amount (Rs)", "Still owed after (Rs)"],
+        ...st.rows.map((r) => [r.date, r.description, r.paid ? `Paid ${r.paidAt ?? ""}`.trim() : "Not paid", rs(r.billedCents), rs(r.balanceCents)]),
+        ["Total", "", "", rs(st.billedCents), rs(st.owedCents)],
+      ];
+      name = `statement-${st.supplier.name.replace(/[^A-Za-z0-9]+/g, "-").toLowerCase()}`;
       break;
     }
     case "pnl":

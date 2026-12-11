@@ -15,6 +15,13 @@ export function billKindOf(documentType: string | null | undefined): BillKind {
   return documentType === "credit_note" ? "credit_note" : "invoice";
 }
 
+/** "1,000" and " 3 720.50 " are numbers too: the same parsing everywhere a typed quantity or cost is read. */
+export function parseDecimal(text: string): number {
+  const cleaned = text.replace(/[,\s]/g, "");
+  const n = cleaned === "" ? NaN : Number(cleaned);
+  return Number.isFinite(n) ? n : 0;
+}
+
 /** A credit note reduces what we owe, so its money counts negative. */
 export function signedCents(kind: BillKind, cents: number): number {
   return kind === "credit_note" ? -cents : cents;

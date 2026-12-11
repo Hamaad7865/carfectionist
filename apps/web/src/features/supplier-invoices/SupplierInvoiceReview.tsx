@@ -23,6 +23,7 @@ import {
   figuresAddUp,
   findDuplicateBills,
   marginAfter,
+  parseDecimal,
   priceChange,
   summariseLines,
 } from "@/lib/invoice-reader/review-math";
@@ -36,6 +37,7 @@ import {
   saveSupplierInvoiceDraftAction,
   type SupplierInvoiceDraftInput,
 } from "./actions";
+import { PoMatchPanel } from "./PoMatchPanel";
 import { ProofPanel } from "./ProofPanel";
 
 interface EditableLine extends SupplierInvoiceLineRow {
@@ -93,6 +95,7 @@ export function SupplierInvoiceReview({
   const [vat, setVat] = useState(inputMoney(invoice.vatCents));
   const [total, setTotal] = useState(inputMoney(invoice.totalCents));
   const [lines, setLines] = useState<EditableLine[]>(() => editableLines(invoice.lines));
+  const [purchaseOrderId, setPurchaseOrderId] = useState<string | null>(invoice.purchaseOrderId);
   const [openLine, setOpenLine] = useState<string | null>(null);
   const [figuresChecked, setFiguresChecked] = useState(false);
   const [busy, setBusy] = useState<null | "save" | "confirm" | "read" | "discard">(null);
@@ -199,7 +202,7 @@ export function SupplierInvoiceReview({
       return null;
     }
     const mapped = lines.map((line) => {
-      const qty = Number(line.qtyText.replace(/[,\s]/g, ""));
+      const qty = parseDecimal(line.qtyText);
       const unitCostUnits = toCostUnits(line.unitCostText);
       const lineTotalCents = parseMoneyInput(line.lineTotalText);
       if (!Number.isFinite(qty) || qty <= 0 || unitCostUnits == null || lineTotalCents == null) return null;
@@ -225,6 +228,8 @@ export function SupplierInvoiceReview({
       invoiceNumber: invoiceNumber.trim(),
       invoiceDate,
       currency: "MUR",
+      // only sent when it matters: a bill with no order keeps saving even before the database update
+      ...(purchaseOrderId || invoice.purchaseOrderId ? { purchaseOrderId } : {}),
       pricesIncludeVat,
       subtotalCents,
       vatCents,
@@ -570,6 +575,16 @@ export function SupplierInvoiceReview({
               </div>
             </div>
           </section>
+
+          {!isCredit && supplierId && invoice.poColumnReady && (
+            <PoMatchPanel
+              supplierId={supplierId}
+              purchaseOrderId={purchaseOrderId}
+              onChange={setPurchaseOrderId}
+              lines={lines.map((line) => ({ id: line.id, productId: line.productId, description: line.description, qty: parseDecimal(line.qtyText), unitCost: parseDecimal(line.unitCostText) }))}
+              productNames={new Map(invoice.products.map((p) => [p.id, p.name]))}
+            />
+          )}
 
           {/* 2 · the catalogue */}
           <section className="@container overflow-hidden rounded-3xl border border-line bg-card" aria-labelledby="catalogue-heading">

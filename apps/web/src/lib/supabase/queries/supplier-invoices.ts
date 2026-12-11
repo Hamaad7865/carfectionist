@@ -234,6 +234,10 @@ export interface SupplierInvoiceDetail {
   totalCents: number | null;
   rawExtraction: InvoiceExtraction | null;
   warnings: InvoiceReaderWarning[];
+  /** The purchase order this bill is matched to (migration 20261211000020); null before it or when none. */
+  purchaseOrderId: string | null;
+  /** False until migration 20261211000020 has run: the purchase-order check is hidden then. */
+  poColumnReady: boolean;
   error: string | null;
   engine: string | null;
   model: string | null;
@@ -312,6 +316,10 @@ export async function getSupplierInvoiceDetail(id: string): Promise<SupplierInvo
   if (signed.error) throw new Error(signed.error.message);
   const byPath = new Map((signed.data ?? []).map((item) => [item.path, item.signedUrl]));
 
+  // its own read: the column only exists once migration 20261211000020 has run
+  const poRead = await sb.from("supplier_invoices").select("purchase_order_id").eq("id", id).maybeSingle();
+  const purchaseOrderId = poRead.error ? null : ((poRead.data as { purchase_order_id: string | null } | null)?.purchase_order_id ?? null);
+
   const parsedExtraction = invoiceExtractionSchema.safeParse(invoice.raw_extraction);
   return {
     id: invoice.id,
@@ -337,6 +345,8 @@ export async function getSupplierInvoiceDetail(id: string): Promise<SupplierInvo
     totalCents: invoice.total == null ? null : rupeesToCents(Number(invoice.total)),
     rawExtraction: parsedExtraction.success ? parsedExtraction.data : null,
     warnings: parseInvoiceWarnings(invoice.warnings),
+    purchaseOrderId,
+    poColumnReady: !poRead.error,
     error: invoice.error ?? null,
     engine: invoice.engine ?? null,
     model: invoice.model ?? null,

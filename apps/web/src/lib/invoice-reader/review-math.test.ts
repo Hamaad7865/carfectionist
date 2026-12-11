@@ -194,3 +194,13 @@ describe("formatCost", () => {
     expect(formatCost(0.1234)).toBe("Rs 0.1234");
   });
 });
+
+describe("parseDecimal", () => {
+  it("reads commas and spaces, and gives 0 for nothing", async () => {
+    const { parseDecimal } = await import("./review-math");
+    expect(parseDecimal("1,000")).toBe(1000);
+    expect(parseDecimal(" 3 720.50 ")).toBe(3720.5);
+    expect(parseDecimal("")).toBe(0);
+    expect(parseDecimal("abc")).toBe(0);
+  });
+});

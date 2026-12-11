@@ -431,6 +431,31 @@ async function saveDraft(input: SupplierInvoiceDraftInput, tenantId: string) {
     if (error) throw new Error(error.message);
   }
 
+  if (input.purchaseOrderId !== undefined) {
+    // kept in its own update: the column arrives with migration 20261211000020, and a bill that is not
+    // matched to an order (the usual case) must keep saving even before that migration has run.
+    if (input.purchaseOrderId) {
+      // the order must be this supplier's, and still open: a leftover id from a corrected supplier, a
+      // cancelled order or a draft one is refused rather than silently saved.
+      const { data: po, error: lookupError } = await sb
+        .from("purchase_orders")
+        .select("id")
+        .eq("id", input.purchaseOrderId)
+        .eq("tenant_id", tenantId)
+        .eq("supplier_id", input.supplierId)
+        .in("status", ["ordered", "partially_received", "received"])
+        .maybeSingle();
+      if (lookupError) throw new Error(lookupError.message);
+      if (!po) throw new Error("The purchase order does not belong to this supplier or is no longer open. Pick the order again, or choose no order.");
+    }
+    const { error: poError } = await sb
+      .from("supplier_invoices")
+      .update({ purchase_order_id: input.purchaseOrderId })
+      .eq("id", input.invoiceId)
+      .eq("tenant_id", tenantId);
+    if (poError) throw new Error(poError.message);
+  }
+
   const { error } = await sb
     .from("supplier_invoices")
     .update({
@@ -595,4 +620,74 @@ export async function getSupplierInvoiceCostHistoryAction(
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : "Could not load cost history." };
   }
+}
+
+export interface OpenPurchaseOrder {
+  id: string;
+  reference: string | null;
+  status: string;
+  date: string | null;
+  /** Confirmed bills already matched to this order. */
+  billedCount: number;
+  lines: { id: string; productId: string; name: string; qtyOrdered: number; qtyReceived: number; unitCost: number; qtyBilledBefore: number }[];
+}
+
+/** The supplier's purchase orders that a bill could belong to: ordered, part-received or received. */
+export async function loadSupplierPurchaseOrdersAction(supplierId: string): Promise<ActionResult<OpenPurchaseOrder[]>> {
+  const ctx = await requireRole(...SCAN_ROLES);
+  if (!idSchema.safeParse(supplierId).success) return { ok: false, error: "Unknown supplier." };
+  const sb = await createClient();
+  const { data, error } = await sb
+    .from("purchase_orders")
+    .select("id, reference, status, order_date, lines:purchase_order_lines(id, product_id, qty_ordered, qty_received, unit_cost, products(name))")
+    .eq("tenant_id", ctx.tenantId)
+    .eq("supplier_id", supplierId)
+    .in("status", ["ordered", "partially_received", "received"])
+    .order("created_at", { ascending: false })
+    .limit(60);
+  if (error) return { ok: false, error: error.message };
+  const ids = (data ?? []).map((po) => po.id as string);
+  // Earlier CONFIRMED bills on each order: how many, and how much of each product they billed. Before the
+  // migration the column does not exist: then nothing is counted rather than the whole check failing.
+  const billed = new Map<string, number>();
+  const billedQty = new Map<string, number>(); // `${poId}:${productId}` -> quantity
+  if (ids.length) {
+    const { data: bills, error: billError } = await sb
+      .from("supplier_invoices")
+      .select("purchase_order_id, lines:supplier_invoice_lines(product_id, qty)")
+      .eq("tenant_id", ctx.tenantId)
+      .eq("status", "confirmed")
+      .in("purchase_order_id", ids);
+    if (!billError) {
+      for (const b of (bills ?? []) as { purchase_order_id: string; lines: { product_id: string | null; qty: number | string }[] }[]) {
+        billed.set(b.purchase_order_id, (billed.get(b.purchase_order_id) ?? 0) + 1);
+        for (const l of b.lines ?? []) {
+          if (!l.product_id) continue;
+          const key = `${b.purchase_order_id}:${l.product_id}`;
+          billedQty.set(key, (billedQty.get(key) ?? 0) + Number(l.qty));
+        }
+      }
+    }
+  }
+  /* eslint-disable @typescript-eslint/no-explicit-any */
+  return {
+    ok: true,
+    data: ((data ?? []) as any[]).map((po) => ({
+      id: po.id,
+      reference: po.reference ?? null,
+      status: po.status,
+      date: po.order_date ?? null,
+      billedCount: billed.get(po.id) ?? 0,
+      lines: (po.lines ?? []).map((l: any) => ({
+        id: l.id,
+        productId: l.product_id,
+        name: l.products?.name ?? "Product",
+        qtyOrdered: Number(l.qty_ordered),
+        qtyReceived: Number(l.qty_received ?? 0),
+        unitCost: Number(l.unit_cost),
+        qtyBilledBefore: billedQty.get(`${po.id}:${l.product_id}`) ?? 0,
+      })),
+    })),
+  };
+  /* eslint-enable @typescript-eslint/no-explicit-any */
 }
