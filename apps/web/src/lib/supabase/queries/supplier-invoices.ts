@@ -199,6 +199,15 @@ export interface ProductMatchOption {
   costPrice: number;
   sellingPrice: number;
   vatRate: number;
+  isStocked: boolean;
+  /** The catalogue stores this product's SHELF (VAT-inclusive) price. */
+  priceIncludesVat: boolean;
+}
+
+export interface StockLocationOption {
+  id: string;
+  name: string;
+  isDefault: boolean;
 }
 
 export interface SupplierInvoiceLineRow {
@@ -249,6 +258,9 @@ export interface SupplierInvoiceDetail {
   suppliers: SupplierOption[];
   products: ProductMatchOption[];
   targetMarginPct: number;
+  locations: StockLocationOption[];
+  /** Stock already moved for this bill: "in" received, "out" taken out (credit note). null = not yet. */
+  stockMoved: "in" | "out" | null;
 }
 
 export async function getSupplierInvoiceDetail(id: string): Promise<SupplierInvoiceDetail | null> {
@@ -268,7 +280,7 @@ export async function getSupplierInvoiceDetail(id: string): Promise<SupplierInvo
         sb
           .from("products")
           .select(
-            "id, name, sku, barcode, unit, cost_price, selling_price, vat_rate, price_includes_vat",
+            "id, name, sku, barcode, unit, cost_price, selling_price, vat_rate, price_includes_vat, is_stocked",
           )
           .eq("is_active", true),
       "id",
@@ -286,6 +298,15 @@ export async function getSupplierInvoiceDetail(id: string): Promise<SupplierInvo
       .limit(3000),
   ]);
   if (peersResult.error) throw new Error(peersResult.error.message);
+  const [locationsResult, stockEvents] = await Promise.all([
+    sb.from("stock_locations").select("id, name, is_default").order("name"),
+    // Was this bill's stock moved? A received receipt order tied to it (in), or movements carrying its credit-note
+    // note (out). Not the audit log: managers cannot read it.
+    Promise.all([
+      sb.from("purchase_orders").select("id").eq("supplier_invoice_id", id).eq("status", "received").limit(1),
+      sb.from("stock_movements").select("id").like("note", `%[${id.slice(0, 8)}]`).limit(1),
+    ]),
+  ]);
 
   if (invoiceResult.error) throw new Error(invoiceResult.error.message);
   if (!invoiceResult.data) return null;
@@ -306,6 +327,8 @@ export async function getSupplierInvoiceDetail(id: string): Promise<SupplierInvo
       costPrice: Number(row.cost_price),
       sellingPrice: row.price_includes_vat === true ? storedSelling / (1 + vat / 100) : storedSelling,
       vatRate: vat,
+      isStocked: row.is_stocked === true,
+      priceIncludesVat: row.price_includes_vat === true,
     };
   });
 
@@ -385,6 +408,8 @@ export async function getSupplierInvoiceDetail(id: string): Promise<SupplierInvo
     })),
     products,
     targetMarginPct: Number(settingsResult.data?.supplier_invoice_target_margin_pct ?? 30),
+    locations: ((locationsResult.data ?? []) as any[]).map((l: any): StockLocationOption => ({ id: l.id, name: l.name, isDefault: l.is_default === true })), // eslint-disable-line @typescript-eslint/no-explicit-any
+    stockMoved: (stockEvents[0].data ?? []).length > 0 ? "in" : (stockEvents[1].data ?? []).length > 0 ? "out" : null,
   };
 }
 

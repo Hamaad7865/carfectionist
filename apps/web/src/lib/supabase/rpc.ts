@@ -490,6 +490,10 @@ export const receiveTransfer = (sb: Client, id: string, lines: { line_id: string
 export const receivePurchaseOrder = (sb: Client, id: string, location: string | null, lines: { line_id: string; qty: number }[]) =>
   callRpc<{ id: string }>(sb, "receive_purchase_order", { p_id: id, p_location: location, p_lines: lines });
 
+/** A manual stock movement (INSERT-only ledger). Owner only unless an owner approval is attached. */
+export const recordStockAdjustment = (sb: Client, productId: string, locationId: string, qty: number, note: string) =>
+  callRpc<string>(sb, "record_stock_adjustment", { p_product_id: productId, p_location_id: locationId, p_qty: qty, p_note: note });
+
 export interface SupplierInvoiceConfirmationLine {
   line_id: string;
   product_id: string | null;
@@ -501,6 +505,7 @@ export interface ConfirmedSupplierInvoice {
   supplier_id: string;
   expense_id: string;
   status: "confirmed";
+  document_type: string | null;
   confirmed_at: string;
 }
 

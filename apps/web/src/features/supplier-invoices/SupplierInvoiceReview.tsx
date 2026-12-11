@@ -27,10 +27,12 @@ import {
   priceChange,
   summariseLines,
 } from "@/lib/invoice-reader/review-math";
+import { buildPriceRows, type PriceOverride } from "@/lib/pricing/suggest";
 import { cn } from "@/lib/utils";
 import type { SupplierInvoiceDetail, SupplierInvoiceLineRow } from "@/lib/supabase/queries/supplier-invoices";
 import {
   confirmSupplierInvoiceAction,
+  moveBillStockAction,
   createInvoiceSupplierAction,
   discardSupplierInvoiceAction,
   processSupplierInvoiceAction,
@@ -38,6 +40,8 @@ import {
   type SupplierInvoiceDraftInput,
 } from "./actions";
 import { PoMatchPanel } from "./PoMatchPanel";
+import { PricingStep } from "./PricingStep";
+import { StockStep } from "./StockStep";
 import { ProofPanel } from "./ProofPanel";
 
 interface EditableLine extends SupplierInvoiceLineRow {
@@ -78,10 +82,12 @@ const GRID = "@[620px]:grid-cols-[28px_minmax(0,1fr)_44px_150px_140px]";
 export function SupplierInvoiceReview({
   invoice,
   canConfirm,
+  isOwner,
   readerConfigured,
 }: {
   invoice: SupplierInvoiceDetail;
   canConfirm: boolean;
+  isOwner: boolean;
   readerConfigured: boolean;
 }) {
   const router = useRouter();
@@ -96,6 +102,9 @@ export function SupplierInvoiceReview({
   const [total, setTotal] = useState(inputMoney(invoice.totalCents));
   const [lines, setLines] = useState<EditableLine[]>(() => editableLines(invoice.lines));
   const [purchaseOrderId, setPurchaseOrderId] = useState<string | null>(invoice.purchaseOrderId);
+  const [priceOverrides, setPriceOverrides] = useState<Record<string, PriceOverride>>({});
+  const [stockOn, setStockOn] = useState(false);
+  const [stockLocation, setStockLocation] = useState("");
   const [openLine, setOpenLine] = useState<string | null>(null);
   const [figuresChecked, setFiguresChecked] = useState(false);
   const [busy, setBusy] = useState<null | "save" | "confirm" | "read" | "discard">(null);
@@ -156,6 +165,53 @@ export function SupplierInvoiceReview({
   const blockedByDuplicate = duplicates.confirmed.length > 0;
   const blockedByFigures = !figures.addsUp && !figuresChecked;
 
+  // Receiving stock sets those products' catalogue cost to the bill's cost (every purchase-order receipt does),
+  // so their cost update is ticked for the person and cannot be unticked while stock is being received.
+  const stockLines = [
+    ...lines
+      .reduce((acc, line) => {
+        const product = line.productId ? productsById.get(line.productId) : undefined;
+        if (!product?.isStocked) return acc;
+        acc.set(product.id, { name: product.name, qty: (acc.get(product.id)?.qty ?? 0) + parseDecimal(line.qtyText) });
+        return acc;
+      }, new Map<string, { name: string; qty: number }>())
+      .values(),
+  ].filter((l) => l.qty > 0);
+  // The stock box only counts while there is stock to move, and never for a bill matched to a purchase order
+  // (that order is received from Purchase orders, so the goods are not counted twice).
+  const stockBlockedByPo = !isCredit && purchaseOrderId != null;
+  const stockActive = stockOn && stockLines.length > 0 && !stockBlockedByPo;
+  const forcedByStock = (line: EditableLine) => stockActive && !isCredit && Boolean(line.productId && productsById.get(line.productId)?.isStocked);
+  // One cost update per product (the confirm step refuses two): the first line that is ticked, or forced because
+  // stock is received, carries it.
+  const carrier = new Map<string, string>();
+  for (const line of lines) if (line.productId && !carrier.has(line.productId) && (line.applyCost || forcedByStock(line))) carrier.set(line.productId, line.id);
+  const applies = (line: EditableLine) => Boolean(line.productId && carrier.get(line.productId) === line.id);
+  // The cost the catalogue will end with: the quantity-weighted average when stock is received (that is what a
+  // receipt writes), else the carrying line's cost.
+  const costFor = (productId: string): number => {
+    const mine = lines.filter((l) => l.productId === productId);
+    if (stockActive && productsById.get(productId)?.isStocked) {
+      const qty = mine.reduce((s, l) => s + parseDecimal(l.qtyText), 0);
+      const value = mine.reduce((s, l) => s + parseDecimal(l.qtyText) * parseDecimal(l.unitCostText), 0);
+      if (qty > 0) return Math.round((value / qty) * 10_000) / 10_000;
+    }
+    const carrying = mine.find((l) => l.id === carrier.get(productId)) ?? mine[0];
+    return parseDecimal(carrying?.unitCostText ?? "0");
+  };
+  const priceRows = isCredit
+    ? []
+    : buildPriceRows(
+        [...carrier.keys()].flatMap((productId) => {
+          const product = productsById.get(productId);
+          return product && product.sellingPrice > 0
+            ? [{ productId, name: product.name, newCost: costFor(productId), currentPriceExVat: product.sellingPrice, inclusiveVatPct: product.priceIncludesVat ? product.vatRate : null }]
+            : [];
+        }),
+        target,
+        priceOverrides,
+      );
+
   const summary = useMemo(
     () =>
       summariseLines(
@@ -166,12 +222,12 @@ export function SupplierInvoiceReview({
             previousCost: line.previousCost ?? product?.costPrice ?? null,
             newCost: Number(line.unitCostText) || 0,
             sellingExVat: product?.sellingPrice ?? null,
-            applyCost: line.applyCost,
+            applyCost: line.applyCost || (stockActive && Boolean(product?.isStocked)),
           };
         }),
         target,
       ),
-    [lines, productsById, target],
+    [lines, productsById, target, stockActive],
   );
 
   function setLine(id: string, patch: Partial<EditableLine>) {
@@ -196,7 +252,7 @@ export function SupplierInvoiceReview({
     });
   }
 
-  function draftInput(): SupplierInvoiceDraftInput | null {
+  function draftInput(forConfirm: boolean): SupplierInvoiceDraftInput | null {
     if (!supplierId || !invoiceNumber.trim() || !invoiceDate || subtotalCents == null || vatCents == null || totalCents == null) {
       setError("Choose the supplier and fill in the bill number, date, subtotal, VAT and total.");
       return null;
@@ -215,11 +271,20 @@ export function SupplierInvoiceReview({
         unitCostUnits,
         lineTotalCents,
         productId: line.productId,
-        applyCost: line.applyCost,
+        // a draft keeps only what the person ticked: costs forced on by the stock box are not saved as ticks
+        applyCost: forConfirm ? applies(line) : line.applyCost,
       };
     });
     if (mapped.some((line) => line == null)) {
       setError("Every line needs a quantity above zero, a cost and a line total.");
+      return null;
+    }
+    if (stockActive && !stockLocation) {
+      setError("Choose where the stock goes, or untick the stock box.");
+      return null;
+    }
+    if (priceRows.some((r) => r.on && r.typedInvalid)) {
+      setError("A new selling price is not a number. Fix it or untick that product.");
       return null;
     }
     return {
@@ -235,12 +300,16 @@ export function SupplierInvoiceReview({
       vatCents,
       totalCents,
       lines: mapped.filter((line): line is NonNullable<typeof line> => line != null),
+      ...(forConfirm && priceRows.some((r) => r.on)
+        ? { priceChanges: priceRows.filter((r) => r.on).map((r) => ({ productId: r.productId, newPriceCents: Math.round(r.chosenPriceExVat * 100), ...(r.chosenStoredGross ? { newStoredCents: Math.round(r.chosenStoredGross * 100) } : {}) })) }
+        : {}),
+      ...(forConfirm && stockActive && stockLocation ? { stock: { locationId: stockLocation } } : {}),
     };
   }
 
   async function save(confirm: boolean) {
     setError(null);
-    const input = draftInput();
+    const input = draftInput(confirm);
     if (!input) return;
     if (confirm && (blockedByDuplicate || hardBlocks.length)) {
       setError(blockedByDuplicate ? "This bill is already recorded, so it cannot be confirmed again." : "Fix the red warnings before confirming.");
@@ -260,6 +329,9 @@ export function SupplierInvoiceReview({
             : "Bill recorded and the ticked costs updated."
           : "Saved. Pick it up from the list any time.",
       );
+      if (confirm && result.data && "notes" in result.data) {
+        for (const note of result.data.notes) (note.ok ? toast.success : toast.error)(note.message, { duration: note.ok ? 6000 : 12000 });
+      }
       router.refresh();
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : "Something went wrong. Nothing was changed.");
@@ -386,6 +458,11 @@ export function SupplierInvoiceReview({
                   </div>
                 </dl>
                 <Link href="/purchases?tab=expenses" className={btn("subtle", "lg", "w-fit")}>See it in expenses</Link>
+                {invoice.stockMoved ? (
+                  <p className="rounded-xl bg-good-soft px-3.5 py-3 text-[13px] text-good-ink">{invoice.stockMoved === "in" ? "This bill's stock was received into the shop." : "This credit note's stock was taken out."}</p>
+                ) : (
+                  <LateStock invoice={invoice} isCredit={isCredit} canMove={isCredit ? isOwner : canConfirm} />
+                )}
               </>
             )}
             {invoice.status !== "confirmed" && (
@@ -641,15 +718,16 @@ export function SupplierInvoiceReview({
                 const margin = product ? marginAfter(product.sellingPrice, newCost, target) : null;
                 const open = openLine === line.id;
                 return (
-                  <li key={line.id} className={cn("border-b border-line px-4 py-4 transition-colors @[620px]:px-5 @[620px]:py-[18px]", line.applyCost && "bg-info-soft/60")}>
+                  <li key={line.id} className={cn("border-b border-line px-4 py-4 transition-colors @[620px]:px-5 @[620px]:py-[18px]", applies(line) && "bg-info-soft/60")}>
                     <div className={cn("grid items-start gap-x-3 gap-y-3", GRID)}>
                       <div className="pt-0.5">
                         {product ? (
                           <DrawCheckbox
-                            checked={line.applyCost}
-                            disabled={!canConfirm}
+                            checked={applies(line)}
+                            disabled={!canConfirm || forcedByStock(line)}
                             onChange={(event) => setLine(line.id, { applyCost: event.target.checked })}
-                            aria-label={`Apply the new cost for ${line.description}`}
+                            aria-label={`Apply the new cost for ${line.description}${forcedByStock(line) ? " (on because the stock is received)" : ""}`}
+                            title={forcedByStock(line) ? "On because this stock is being received: a receipt sets the catalogue cost" : undefined}
                           />
                         ) : (
                           <span aria-hidden className="mx-1 mt-3 block h-0.5 w-3 rounded bg-line-2" />
@@ -751,6 +829,20 @@ export function SupplierInvoiceReview({
               The tick marks your {target.toFixed(0)}% target margin.
             </p>
           </section>
+
+          {!isCredit && <PricingStep rows={priceRows} target={target} overrides={priceOverrides} canEdit={canConfirm} onChange={(productId, patch) => setPriceOverrides((cur) => ({ ...cur, [productId]: { ...cur[productId], ...patch, atCost: priceRows.find((r) => r.productId === productId)?.newCost } }))} />}
+
+          <StockStep
+            isCredit={isCredit}
+            lines={stockLines}
+            locations={invoice.locations}
+            enabled={stockActive}
+            blockedByOrder={stockBlockedByPo}
+            locationId={stockLocation}
+            onEnabled={setStockOn}
+            onLocation={setStockLocation}
+            canMove={isCredit ? isOwner : canConfirm}
+          />
         </div>
       </div>
 
@@ -770,8 +862,10 @@ export function SupplierInvoiceReview({
             )}
             <p className="mt-0.5 hidden text-[12.5px] text-muted sm:block">
               {isCredit
-                ? `Takes ${money} off what you owe ${supplierName}. No stock is changed.`
-                : `Records the supplier expense of ${money}. No stock is added.`}
+                ? `Takes ${money} off what you owe ${supplierName}.${stockActive ? " The returned stock is taken out." : " No stock is changed."}`
+                : stockActive
+                  ? `Records the supplier expense of ${money} and receives the stocked lines into stock.`
+                  : `Records the supplier expense of ${money}. No stock is added.`}
               {!canConfirm && " Only an owner or manager can confirm."}
             </p>
           </div>
@@ -865,5 +959,46 @@ function DiscardDialog({
     >
       <p className="rounded-xl bg-sub p-3 text-[13px] text-muted">No expense is recorded and no product cost changes.</p>
     </SettleModal>
+  );
+}
+
+/** A confirmed bill whose stock has not been moved: receive it (or take it out) now, once. */
+function LateStock({ invoice, isCredit, canMove }: { invoice: SupplierInvoiceDetail; isCredit: boolean; canMove: boolean }) {
+  const router = useRouter();
+  const [locationId, setLocationId] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const stocked = invoice.lines.filter((l) => l.productId && invoice.products.find((p) => p.id === l.productId)?.isStocked);
+  if (stocked.length === 0 || !canMove) return null;
+  async function go() {
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await moveBillStockAction({ invoiceId: invoice.id, locationId });
+      if (!res.ok) return setError(res.error);
+      toast.success(res.data.message);
+      router.refresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Nothing was changed. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="rounded-2xl border border-line bg-sub p-4">
+      <p className="text-[13.5px] font-bold text-ink">{isCredit ? "Take this stock back out?" : "Receive this stock?"}</p>
+      <p className="mt-0.5 text-[12.5px] text-muted">{stocked.length} stocked {stocked.length === 1 ? "product" : "products"} on this {isCredit ? "credit note" : "bill"}. Only do this if the stock has not already been moved another way.</p>
+      <div className="mt-3 flex flex-wrap items-end gap-3">
+        <label className="block min-w-[200px]">
+          <span className="mb-1.5 block text-[11px] font-bold uppercase tracking-wide text-faint">{isCredit ? "Take it out of" : "Put it in"}</span>
+          <select className={cn(inputCls, "!h-11")} value={locationId} onChange={(e) => setLocationId(e.target.value)}>
+            <option value="">Choose a location</option>
+            {invoice.locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
+          </select>
+        </label>
+        <button type="button" disabled={busy || !locationId} onClick={go} className={btn("primary", "lg", "!h-11")}>{busy ? "Working…" : isCredit ? "Take it out" : "Receive it"}</button>
+      </div>
+      <FormError error={error} />
+    </div>
   );
 }

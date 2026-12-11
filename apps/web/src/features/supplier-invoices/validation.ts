@@ -39,6 +39,10 @@ export const supplierInvoiceDraftSchema = z
     vatCents: z.number().int().nonnegative().max(99_999_999_999),
     totalCents: z.number().int().nonnegative().max(99_999_999_999),
     lines: z.array(supplierInvoiceLineDraftSchema).min(1).max(500),
+    /** Pricing step: new VAT-exclusive selling prices (cents) to apply once the bill is recorded. */
+    priceChanges: z.array(z.object({ productId: z.string().uuid(), newPriceCents: z.number().int().positive().max(99_999_999_99), newStoredCents: z.number().int().positive().max(99_999_999_99).optional() })).max(200).optional(),
+    /** Stock step: move the bill's stocked lines in (invoice) or out (credit note) at this location. Off by default. */
+    stock: z.object({ locationId: z.string().uuid() }).optional(),
   })
   .superRefine((input, context) => {
     const lineIds = input.lines.map((line) => line.id);

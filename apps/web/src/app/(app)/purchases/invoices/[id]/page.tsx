@@ -22,6 +22,7 @@ export default async function SupplierInvoiceDetailPage({
         key={`${invoice.id}:${invoice.status}`}
         invoice={invoice}
         canConfirm={session.role === "owner" || session.role === "manager"}
+        isOwner={session.role === "owner"}
         readerConfigured={isGeminiInvoiceReaderConfigured()}
       />
     </div>

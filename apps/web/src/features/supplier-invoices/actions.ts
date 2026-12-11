@@ -21,6 +21,8 @@ import {
   type FiguresState,
 } from "@/lib/invoice-reader/review-math";
 import { rupeesToCents } from "@/lib/money";
+import { applyPriceChanges } from "@/lib/pricing/apply";
+import { receiveBillStock, returnBillStock } from "./stock";
 import {
   matchProduct,
   matchSupplier,
@@ -491,7 +493,7 @@ export async function saveSupplierInvoiceDraftAction(
 
 export async function confirmSupplierInvoiceAction(
   input: z.input<typeof supplierInvoiceDraftSchema>,
-): Promise<ActionResult<{ id: string }>> {
+): Promise<ActionResult<{ id: string; notes: { ok: boolean; message: string }[] }>> {
   const parsed = supplierInvoiceDraftSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid invoice review." };
   const ctx = await requireRole(...CONFIRM_ROLES);
@@ -540,11 +542,35 @@ export async function confirmSupplierInvoiceAction(
         apply_cost: line.applyCost,
       })),
     );
+    // The bill is recorded. What follows (new selling prices, stock in/out) is reported one by one and can
+    // never undo or block the bill.
+    const notes: { ok: boolean; message: string }[] = [];
+    const { data: actor } = await sb.from("app_users").select("id").eq("auth_user_id", ctx.userId).maybeSingle();
+    const actorId = (actor?.id as string | undefined) ?? null;
+    if (parsed.data.priceChanges?.length) {
+      try {
+        const res = await applyPriceChanges(sb, {
+          tenantId: ctx.tenantId,
+          actorId,
+          sourceId: row.id,
+          changes: parsed.data.priceChanges.map((c) => ({ productId: c.productId, newPriceExVat: c.newPriceCents / 100 })),
+        });
+        notes.push({ ok: res.skipped.length === 0, message: `${res.applied} selling ${res.applied === 1 ? "price" : "prices"} updated, ${res.queued} price ${res.queued === 1 ? "tag" : "tags"} waiting to print.${res.skipped.length ? ` ${res.skipped.length} could not be changed: ${res.skipped.map((s) => s.reason).join("; ")}` : ""}` });
+      } catch (priceError) {
+        notes.push({ ok: false, message: `The bill is recorded, but the selling prices were not changed: ${priceError instanceof Error ? priceError.message : "unknown error"}.` });
+      }
+    }
+    if (parsed.data.stock) {
+      const stockArgs = { tenantId: ctx.tenantId, actorId, invoiceId: row.id, locationId: parsed.data.stock.locationId };
+      const outcome = row.document_type === "credit_note" ? await returnBillStock(sb, stockArgs) : await receiveBillStock(sb, stockArgs);
+      notes.push(outcome);
+    }
     revalidatePath("/purchases/invoices");
     revalidatePath(`/purchases/invoices/${row.id}`);
     revalidatePath("/products");
+    revalidatePath("/products/price-tags");
     revalidatePath("/purchases");
-    return { ok: true, data: { id: row.id } };
+    return { ok: true, data: { id: row.id, notes } };
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : "Could not confirm the invoice." };
   }
@@ -637,14 +663,19 @@ export async function loadSupplierPurchaseOrdersAction(supplierId: string): Prom
   const ctx = await requireRole(...SCAN_ROLES);
   if (!idSchema.safeParse(supplierId).success) return { ok: false, error: "Unknown supplier." };
   const sb = await createClient();
-  const { data, error } = await sb
-    .from("purchase_orders")
-    .select("id, reference, status, order_date, lines:purchase_order_lines(id, product_id, qty_ordered, qty_received, unit_cost, products(name))")
-    .eq("tenant_id", ctx.tenantId)
-    .eq("supplier_id", supplierId)
-    .in("status", ["ordered", "partially_received", "received"])
-    .order("created_at", { ascending: false })
-    .limit(60);
+  const poQuery = (withoutReceipts: boolean) => {
+    let q = sb
+      .from("purchase_orders")
+      .select("id, reference, status, order_date, lines:purchase_order_lines(id, product_id, qty_ordered, qty_received, unit_cost, products(name))")
+      .eq("tenant_id", ctx.tenantId)
+      .eq("supplier_id", supplierId)
+      .in("status", ["ordered", "partially_received", "received"]);
+    // receipt orders made by "also receive this stock" belong to a bill: they are not orders to match one against
+    if (withoutReceipts) q = q.is("supplier_invoice_id", null);
+    return q.order("created_at", { ascending: false }).limit(60);
+  };
+  let { data, error } = await poQuery(true);
+  if (error) ({ data, error } = await poQuery(false)); // before the database update the column does not exist
   if (error) return { ok: false, error: error.message };
   const ids = (data ?? []).map((po) => po.id as string);
   // Earlier CONFIRMED bills on each order: how many, and how much of each product they billed. Before the
@@ -690,4 +721,26 @@ export async function loadSupplierPurchaseOrdersAction(supplierId: string): Prom
     })),
   };
   /* eslint-enable @typescript-eslint/no-explicit-any */
+}
+
+const moveStockSchema = z.object({ invoiceId: z.string().uuid(), locationId: z.string().uuid() });
+
+/**
+ * Receive (invoice) or take out (credit note) a CONFIRMED bill's stock after the fact, for a bill confirmed
+ * without the stock box ticked. Done once per bill; the stock helpers refuse a second time.
+ */
+export async function moveBillStockAction(input: z.input<typeof moveStockSchema>): Promise<ActionResult<{ message: string }>> {
+  const ctx = await requireRole(...CONFIRM_ROLES);
+  const parsed = moveStockSchema.safeParse(input);
+  if (!parsed.success) return { ok: false, error: "Choose where the stock goes." };
+  const sb = await createClient();
+  const { data: bill } = await sb.from("supplier_invoices").select("document_type").eq("id", parsed.data.invoiceId).eq("tenant_id", ctx.tenantId).maybeSingle();
+  if (!bill) return { ok: false, error: "Supplier invoice not found." };
+  const { data: actor } = await sb.from("app_users").select("id").eq("auth_user_id", ctx.userId).maybeSingle();
+  const args = { tenantId: ctx.tenantId, actorId: (actor?.id as string | undefined) ?? null, invoiceId: parsed.data.invoiceId, locationId: parsed.data.locationId };
+  const outcome = bill.document_type === "credit_note" ? await returnBillStock(sb, args) : await receiveBillStock(sb, args);
+  revalidatePath(`/purchases/invoices/${parsed.data.invoiceId}`);
+  revalidatePath("/products");
+  revalidatePath("/purchases");
+  return outcome.ok ? { ok: true, data: { message: outcome.message } } : { ok: false, error: outcome.message };
 }
