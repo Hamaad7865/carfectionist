@@ -3,12 +3,16 @@ import type {
   InvoiceReaderWarning,
   ExtractedInvoiceLine,
 } from "./types";
+import { TOTAL_TOLERANCE_CENTS } from "./review-math";
 
 const VAT_RATE = 15;
 const EPSILON = 0.021;
+/** Rs 0.05: subtotal + VAT may differ from the printed total by rounding (see review-math). */
+const TOTAL_EPSILON = TOTAL_TOLERANCE_CENTS / 100 + 0.0001;
 
+/** A bill the review screen can confirm: a supplier invoice or a supplier credit note. */
 export function isSupplierInvoiceExtraction(extraction: InvoiceExtraction): boolean {
-  return extraction.document_type === "supplier_invoice";
+  return extraction.document_type === "supplier_invoice" || extraction.document_type === "credit_note";
 }
 
 export interface NormalisedInvoice {
@@ -77,7 +81,7 @@ export function normaliseInvoice(
 
   if (extraction.subtotal != null && extraction.vat_amount != null && extraction.total != null) {
     const expectedTotal = roundAmount(extraction.subtotal + extraction.vat_amount);
-    if (Math.abs(expectedTotal - extraction.total) > EPSILON) {
+    if (Math.abs(expectedTotal - extraction.total) > TOTAL_EPSILON) {
       warnings.push({
         code: "total_mismatch",
         message: `Subtotal plus VAT is Rs ${expectedTotal.toFixed(2)}, but the invoice total is Rs ${extraction.total.toFixed(2)}.`,

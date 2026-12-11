@@ -4,11 +4,13 @@ import { invoiceExtractionSchema, geminiInvoiceResponseSchema } from "./schema";
 import type { InvoiceReader, InvoiceReaderInput, InvoiceExtraction } from "./types";
 
 export const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
+const RETRYABLE_STATUS = new Set([429, 500, 502, 503, 504]);
 const MODEL_PATTERN = /^[a-z0-9][a-z0-9._-]*$/i;
 
 const PROMPT = `Read every supplied page as one supplier document.
 Extract only what is visibly present; use null for unreadable or absent fields.
-Return a supplier invoice, receipt, delivery note, quote, statement, or other document.
+Return a supplier invoice, credit note (a supplier document that returns goods or reduces what is owed;
+keep its amounts as positive numbers), receipt, delivery note, quote, statement, or other document.
 Keep every amount as a decimal number without currency symbols or thousands separators.
 Preserve the printed unit price and line total. Indicate whether listed prices include VAT.
 Confidence values must be from 0 to 1. Mauritius VAT is normally 15%, but do not invent a
@@ -64,10 +66,7 @@ export class GeminiInvoiceReader implements InvoiceReader {
 
     const endpoint =
       `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(this.model)}:generateContent`;
-    const response = await fetch(`${endpoint}?key=${encodeURIComponent(this.apiKey!.trim())}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
+    const payload = JSON.stringify({
         contents: [
           {
             role: "user",
@@ -87,10 +86,20 @@ export class GeminiInvoiceReader implements InvoiceReader {
           responseMimeType: "application/json",
           responseSchema: geminiInvoiceResponseSchema,
         },
-      }),
-      cache: "no-store",
-    });
-
+      });
+    // The reading model is sometimes "busy" for a few seconds (429/503). Wait and try again
+    // twice before telling the person it failed.
+    let response!: Response;
+    for (let attempt = 0; ; attempt += 1) {
+      response = await fetch(`${endpoint}?key=${encodeURIComponent(this.apiKey!.trim())}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: payload,
+        cache: "no-store",
+      });
+      if (!RETRYABLE_STATUS.has(response.status) || attempt >= 2) break;
+      await new Promise((resolve) => setTimeout(resolve, 1500 * (attempt + 1)));
+    }
     let body: GeminiResponse;
     try {
       body = (await response.json()) as GeminiResponse;

@@ -13,6 +13,15 @@ import {
 } from "@/lib/invoice-reader/gemini";
 import { isSupplierInvoiceExtraction, normaliseInvoice } from "@/lib/invoice-reader/checks";
 import {
+  billKindOf,
+  duplicateMessage,
+  figuresAddUp,
+  findDuplicateBills,
+  type BillKey,
+  type FiguresState,
+} from "@/lib/invoice-reader/review-math";
+import { rupeesToCents } from "@/lib/money";
+import {
   matchProduct,
   matchSupplier,
   type SupplierMatchCandidate,
@@ -97,14 +106,59 @@ interface ProductMatchRow {
   cost_price: string | number;
 }
 
-interface DuplicateInvoiceRow {
+interface PeerBillRow {
+  id: string;
+  status: string;
+  document_type: string | null;
   supplier_id: string | null;
   invoice_number: string | null;
+  invoice_date: string | null;
+  total: string | number | null;
+}
+
+/** Other bills from one supplier that could be the same bill (confirmed, or still being reviewed). */
+async function loadPeerBills(
+  sb: Awaited<ReturnType<typeof createClient>>,
+  tenantId: string,
+  supplierId: string,
+): Promise<BillKey[]> {
+  const { data, error } = await sb
+    .from("supplier_invoices")
+    .select("id, status, document_type, supplier_id, invoice_number, invoice_date, total")
+    .eq("tenant_id", tenantId)
+    .eq("supplier_id", supplierId)
+    .in("status", ["confirmed", "needs_review"]);
+  if (error) throw new Error(error.message);
+  return ((data ?? []) as PeerBillRow[]).map((row) => ({
+    id: row.id,
+    kind: billKindOf(row.document_type),
+    status: row.status,
+    supplierId: row.supplier_id,
+    invoiceNumber: row.invoice_number,
+    invoiceDate: row.invoice_date,
+    totalCents: row.total == null ? null : rupeesToCents(Number(row.total)),
+  }));
+}
+
+export interface ScanSummary {
+  status: string;
+  kind: "invoice" | "credit_note";
+  supplierName: string | null;
+  supplierConfidence: number | null;
+  invoiceNumber: string | null;
+  lineCount: number;
+  matchedLines: number;
+  figures: FiguresState;
+  totalCents: number | null;
+  subtotalCents: number | null;
+  vatCents: number | null;
+  duplicate: boolean;
+  proofCount: number;
 }
 
 export async function processSupplierInvoiceAction(
   invoiceId: string,
-): Promise<ActionResult<{ status: string }>> {
+): Promise<ActionResult<ScanSummary>> {
   const ctx = await requireRole(...SCAN_ROLES);
   if (!idSchema.safeParse(invoiceId).success) return { ok: false, error: "Unknown invoice." };
   const sb = await createClient();
@@ -156,7 +210,7 @@ export async function processSupplierInvoiceAction(
       });
     }
 
-    const [suppliersResult, products, aliasesResult, duplicateResult] = await Promise.all([
+    const [suppliersResult, products, aliasesResult] = await Promise.all([
       sb.from("suppliers").select("id, name, brn, vat_number").order("name"),
       fetchAllRows<ProductMatchRow>(() =>
         sb
@@ -165,17 +219,9 @@ export async function processSupplierInvoiceAction(
           .eq("is_active", true),
       ),
       sb.from("supplier_product_aliases").select("product_id, supplier_id, normalized_alias, supplier_sku"),
-      isSupplierInvoice && extraction.invoice_number
-        ? sb
-            .from("supplier_invoices")
-            .select("id, supplier_id, invoice_number, status")
-            .eq("status", "confirmed")
-            .neq("id", invoiceId)
-        : Promise.resolve({ data: [], error: null }),
     ]);
     if (suppliersResult.error) throw new Error(suppliersResult.error.message);
     if (aliasesResult.error) throw new Error(aliasesResult.error.message);
-    if (duplicateResult.error) throw new Error(duplicateResult.error.message);
 
     const supplierMatch = matchSupplier(
       extraction.supplier,
@@ -189,18 +235,39 @@ export async function processSupplierInvoiceAction(
       barcode: product.barcode,
       costPrice: Number(product.cost_price),
     }));
-    const duplicate = (duplicateResult.data ?? []).some(
-      (row: DuplicateInvoiceRow) =>
-        row.supplier_id === supplierMatch.id &&
-        String(row.invoice_number ?? "").trim().toLowerCase() ===
-          String(extraction.invoice_number ?? "").trim().toLowerCase(),
-    );
-    if (duplicate) {
-      warnings.unshift({
-        code: "duplicate_invoice",
-        message: "A confirmed supplier bill already uses this supplier and invoice number.",
-        severity: "error",
-      });
+    const kind = billKindOf(extraction.document_type);
+    const subtotalCents = extraction.subtotal == null ? null : rupeesToCents(extraction.subtotal);
+    const vatCents = extraction.vat_amount == null ? null : rupeesToCents(extraction.vat_amount);
+    const totalCents = extraction.total == null ? null : rupeesToCents(extraction.total);
+    let duplicate = false;
+    if (isSupplierInvoice && supplierMatch.id) {
+      const found = findDuplicateBills(
+        {
+          id: invoiceId,
+          kind,
+          status: "needs_review",
+          supplierId: supplierMatch.id,
+          invoiceNumber: extraction.invoice_number,
+          invoiceDate: extraction.invoice_date,
+          totalCents,
+        },
+        await loadPeerBills(sb, ctx.tenantId, supplierMatch.id),
+      );
+      const supplierName = (suppliersResult.data ?? []).find((s) => s.id === supplierMatch.id)?.name ?? "this supplier";
+      if (found.confirmed[0]) {
+        duplicate = true;
+        warnings.unshift({
+          code: "duplicate_invoice",
+          message: `${duplicateMessage(found.confirmed[0], supplierName, extraction.invoice_number)} Discard this scan, or fix the number if it is a different bill.`,
+          severity: "error",
+        });
+      } else if (found.pending[0]) {
+        warnings.unshift({
+          code: "duplicate_pending",
+          message: duplicateMessage(found.pending[0], supplierName, extraction.invoice_number),
+          severity: "warning",
+        });
+      }
     }
 
     const matchedLines = normalised.lines.map((line, index) => {
@@ -263,14 +330,33 @@ export async function processSupplierInvoiceAction(
 
     revalidatePath("/purchases/invoices");
     revalidatePath(`/purchases/invoices/${invoiceId}`);
-    return { ok: true, data: { status: isSupplierInvoice ? "needs_review" : "rejected" } };
+    const supplierName = (suppliersResult.data ?? []).find((s) => s.id === supplierMatch.id)?.name ?? null;
+    return {
+      ok: true,
+      data: {
+        status: isSupplierInvoice ? "needs_review" : "rejected",
+        kind,
+        supplierName: supplierName ?? extraction.supplier.name,
+        supplierConfidence: supplierMatch.id ? supplierMatch.confidence ?? null : null,
+        invoiceNumber: extraction.invoice_number,
+        lineCount: matchedLines.length,
+        matchedLines: matchedLines.filter((line) => line.product_id).length,
+        figures: figuresAddUp({ subtotalCents, vatCents, totalCents }).state,
+        totalCents,
+        subtotalCents,
+        vatCents,
+        duplicate,
+        proofCount: paths.length,
+      },
+    };
   } catch (error) {
+    const raw = error instanceof Error ? error.message : "";
     const message =
       error instanceof InvoiceReaderConfigurationError
         ? error.message
-        : error instanceof Error
-          ? error.message
-          : "The invoice could not be read.";
+        : /document_type_check/.test(raw)
+          ? "Credit notes need the latest database update, which has not been applied yet. Ask the owner to run the pending database update, then read this scan again."
+          : raw || "The invoice could not be read.";
     await sb
       .from("supplier_invoices")
       .update({ status: "failed", error: message })
@@ -385,6 +471,39 @@ export async function confirmSupplierInvoiceAction(
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid invoice review." };
   const ctx = await requireRole(...CONFIRM_ROLES);
   try {
+    // Same supplier + invoice number, or same supplier + total + date, already recorded: stop here.
+    // (The database's unique index on confirmed supplier + number is the backstop.)
+    const check = await createClient();
+    const { data: current } = await check
+      .from("supplier_invoices")
+      .select("document_type, suppliers(name)")
+      .eq("id", parsed.data.invoiceId)
+      .eq("tenant_id", ctx.tenantId)
+      .maybeSingle();
+    const found = findDuplicateBills(
+      {
+        id: parsed.data.invoiceId,
+        kind: billKindOf(current?.document_type),
+        status: "needs_review",
+        supplierId: parsed.data.supplierId,
+        invoiceNumber: parsed.data.invoiceNumber,
+        invoiceDate: parsed.data.invoiceDate,
+        totalCents: parsed.data.totalCents,
+      },
+      await loadPeerBills(check, ctx.tenantId, parsed.data.supplierId),
+    );
+    if (found.confirmed[0]) {
+      const { data: supplier } = await check
+        .from("suppliers")
+        .select("name")
+        .eq("id", parsed.data.supplierId)
+        .eq("tenant_id", ctx.tenantId)
+        .maybeSingle();
+      return {
+        ok: false,
+        error: `${duplicateMessage(found.confirmed[0], supplier?.name ?? "this supplier", parsed.data.invoiceNumber)} Nothing was recorded twice. Discard this scan, or correct the number if it is a different bill.`,
+      };
+    }
     const sb = await saveDraft(parsed.data, ctx.tenantId);
     const row = await confirmSupplierInvoice(
       sb,

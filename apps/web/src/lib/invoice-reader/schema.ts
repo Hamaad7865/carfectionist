@@ -18,6 +18,7 @@ export const invoiceExtractionSchema = z
   .object({
     document_type: z.enum([
       "supplier_invoice",
+      "credit_note",
       "receipt",
       "delivery_note",
       "quote",
@@ -96,7 +97,7 @@ export const geminiInvoiceResponseSchema = {
   properties: {
     document_type: {
       type: "STRING",
-      enum: ["supplier_invoice", "receipt", "delivery_note", "quote", "statement", "other"],
+      enum: ["supplier_invoice", "credit_note", "receipt", "delivery_note", "quote", "statement", "other"],
     },
     supplier: {
       type: "OBJECT",
