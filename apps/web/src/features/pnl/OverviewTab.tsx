@@ -1,200 +1,295 @@
 import Link from "next/link";
-import { AlertTriangle, ArrowDownRight, ArrowUpRight, Boxes, Minus, TrendingDown } from "lucide-react";
+import { ArrowDownRight, ArrowUpRight, CircleAlert, Minus, Target, TrendingUp } from "lucide-react";
 import { ProfitChart } from "@/components/easyui-style/profit-chart";
-import { Waterfall } from "@/components/easyui-style/waterfall";
-import { TONE_SOFT } from "@/components/easyui-style/tone";
+import { SplitBar } from "@/components/easyui-style/rupee-bar";
+import { TONE_SOFT, TONE_TEXT } from "@/components/easyui-style/tone";
 import { formatMUR } from "@/lib/money";
+import { sparkPaths } from "@/lib/pnl/chart-math";
+import { delta } from "@/lib/pnl/model";
 import { daysInMonth, monthLabel } from "@/lib/pnl/period";
 import type { PnlPageData } from "@/lib/supabase/queries/pnl";
 import { cn } from "@/lib/utils";
+import { CountUp } from "./CountUp";
 import { pctLabel, signedMUR, signedPct } from "./format";
 
-function Delta({ label, d, hasBase }: { label: string; d: PnlPageData["deltaVsLastMonth"]; hasBase: boolean }) {
-  if (!d || !hasBase) {
-    return (
-      <p className="text-[12.5px] text-muted">
-        <span className="font-semibold text-body">{label}:</span> nothing to compare with
-      </p>
-    );
-  }
+const CARD = "rounded-2xl border border-line bg-card shadow-[0_1px_2px_rgba(16,24,40,0.04)]";
+const H2 = "text-[17px] font-semibold text-ink";
+
+/** The change against last month: a small coloured chip. A rise in a cost is not good news, so it can be turned round. */
+function Chip({ d, upIsGood }: { d: ReturnType<typeof delta>; upIsGood: boolean }) {
+  if (!d || d.cents === 0) return <span className="inline-flex items-center gap-1 rounded-full bg-sub px-2.5 py-1 text-[12.5px] font-semibold text-muted"><Minus size={12} aria-hidden />{d ? "No change" : "No figures last month"}</span>;
   const up = d.cents > 0;
-  const flat = d.cents === 0;
+  const good = up === upIsGood;
+  const Icon = up ? ArrowUpRight : ArrowDownRight;
   return (
-    <p className="flex flex-wrap items-center gap-1.5 text-[12.5px] text-muted">
-      <span className={cn("inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 font-bold", flat ? TONE_SOFT.neutral : up ? TONE_SOFT.good : TONE_SOFT.bad)}>
-        {flat ? <Minus size={12} aria-hidden /> : up ? <ArrowUpRight size={12} aria-hidden /> : <ArrowDownRight size={12} aria-hidden />}
-        <span className="num">{signedMUR(d.cents)}</span>
-        {d.pct != null && <span className="num">({signedPct(d.pct)})</span>}
+    <span className={cn("inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[12.5px] font-semibold", TONE_SOFT[good ? "good" : "bad"])}>
+      <Icon size={13} aria-hidden />
+      <span className="num">{d.pct != null ? signedPct(d.pct) : signedMUR(d.cents)}</span>
+    </span>
+  );
+}
+
+function Spark({ values, delay }: { values: number[]; delay: number }) {
+  const { line, area } = sparkPaths(values);
+  return (
+    <svg viewBox="0 0 200 44" preserveAspectRatio="none" aria-hidden className="mt-1 h-11 w-full">
+      <path className="pnl-fade" style={{ ["--d" as string]: `${0.9 + delay}s` }} d={area} fill="var(--color-brand)" fillOpacity={0.09} />
+      <path className="pnl-draw" style={{ ["--d" as string]: `${0.4 + delay}s` }} pathLength={1} d={line} fill="none" stroke="var(--color-brand)" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+    </svg>
+  );
+}
+
+function Kpi({ label, cents, previous, trend, upIsGood, emph, index }: { label: string; cents: number; previous: number | null; trend: number[]; upIsGood: boolean; emph?: boolean; index: number }) {
+  return (
+    <div
+      className={cn("pnl-rise pnl-lift flex min-w-0 flex-col gap-2.5 rounded-2xl border px-5 pb-3.5 pt-5 shadow-[0_1px_2px_rgba(16,24,40,0.04)]", emph ? "border-brand/30 bg-[color-mix(in_oklab,var(--color-brand)_7%,var(--color-card))]" : "border-line bg-card")}
+      style={{ ["--d" as string]: `${0.08 + index * 0.08}s` }}
+    >
+      <span className="text-[14px] font-medium text-muted">{label}</span>
+      <CountUp cents={cents} className="num text-[28px] font-bold leading-none tracking-[-0.02em] text-ink" />
+      <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-muted">
+        <Chip d={delta(cents, previous)} upIsGood={upIsGood} /> on last month
       </span>
-      <span>{label}</span>
-    </p>
+      <Spark values={trend} delay={index * 0.1} />
+    </div>
   );
 }
 
 export function OverviewTab({ data }: { data: PnlPageData }) {
   const r = data.result;
-  const days = daysInMonth(data.month);
+  const prev = data.previousMonth;
   const monthName = monthLabel(data.month);
-  const prevName = data.previousMonth ? monthLabel(data.previousMonth.month) : "last month";
+  const prevName = monthLabel(prev?.month ?? data.month);
+  const shortName = monthName.slice(0, 3);
+  const prevShort = prevName.slice(0, 3);
   const noSales = r.revenueCents === 0 && r.expensesCents === 0 && r.invoiceCount === 0;
   const l = data.leaks;
+  const tooHigh = r.revenueCents > 0 && r.unknownCostRevenueCents * 5 > r.revenueCents;
+  const trend = (pick: (t: PnlPageData["trend"][number]) => number) => data.trend.map(pick);
+
+  if (noSales) {
+    return (
+      <p className="rounded-2xl border border-dashed border-line-2 px-6 py-16 text-center text-[14px] text-muted">
+        Nothing was invoiced or billed in {monthName}. Pick another month above. Invoices count on the day they were issued, bills on the bill date.
+      </p>
+    );
+  }
+
+  const lines: { label: string; strong?: boolean; good: boolean; cur: number; was: number | null }[] = [
+    { label: "Sales, without VAT", good: true, cur: r.revenueCents, was: prev?.revenueCents ?? null },
+    { label: "Goods cost", good: false, cur: r.cogsCents, was: prev?.cogsCents ?? null },
+    { label: "Gross profit", good: true, strong: true, cur: r.grossCents, was: prev?.grossCents ?? null },
+    { label: "Bills of the month", good: false, cur: r.expensesCents, was: prev?.expensesCents ?? null },
+    { label: "Net profit", good: true, strong: true, cur: r.netCents, was: prev?.netCents ?? null },
+  ];
+
+  const attention: { key: string; Icon: typeof TrendingUp; tone: "warn" | "info"; title: string; text: string; href?: string; cta?: string }[] = [];
+  if (l.supplierIncreases.count > 0) {
+    const top = l.supplierIncreases.top[0];
+    attention.push({
+      key: "suppliers",
+      Icon: TrendingUp,
+      tone: "warn",
+      title: `${l.supplierIncreases.count} ${l.supplierIncreases.count === 1 ? "product costs" : "products cost"} more to buy`,
+      text: `About ${formatMUR(l.supplierIncreases.extraCostCents)} more on what was sold.${top ? ` Biggest: ${top.name}, ${formatMUR(Math.round(top.fromCost * 100))} to ${formatMUR(Math.round(top.toCost * 100))}.` : ""}`,
+      href: "/purchases/invoices",
+      cta: "View supplier bills",
+    });
+  }
+  if (l.belowTarget.count > 0) {
+    attention.push({
+      key: "target",
+      Icon: Target,
+      tone: "warn",
+      title: `${l.belowTarget.count} sale ${l.belowTarget.count === 1 ? "line" : "lines"} under your ${data.targetMarginPct.toFixed(0)}% margin`,
+      text: `About ${formatMUR(l.belowTarget.shortfallCents)} less profit than you wanted.`,
+      href: `/reports/profit-and-loss?m=${data.month}&tab=products`,
+      cta: "See which products",
+    });
+  }
+  if (l.noCostRevenueCents > 0 && !tooHigh) {
+    attention.push({
+      key: "nocost",
+      Icon: CircleAlert,
+      tone: "info",
+      title: `${formatMUR(l.noCostRevenueCents)} sold with no cost on record`,
+      text: `${r.unknownCostLines} ${r.unknownCostLines === 1 ? "line counts" : "lines count"} as profit until a cost is entered.`,
+      href: `/reports/profit-and-loss?m=${data.month}&tab=products`,
+      cta: "Enter the costs",
+    });
+  }
+
+  const top = r.products
+    .filter((p) => p.profitCents != null && p.profitCents > 0)
+    .sort((a, b) => (b.profitCents ?? 0) - (a.profitCents ?? 0))
+    .slice(0, 5);
+  const topMax = Math.max(1, ...top.map((p) => p.profitCents ?? 0));
 
   return (
-    <div className="flex flex-col gap-6">
-      {/* headline */}
-      <section className="rounded-3xl border border-line bg-card p-5 sm:p-7" aria-labelledby="net-heading">
-        <div className="flex flex-wrap items-start justify-between gap-6">
-          <div>
-            <h2 id="net-heading" className="text-[12px] font-extrabold uppercase tracking-[0.12em] text-muted">Net profit · {monthName}</h2>
-            <p className={cn("num mt-2 font-display text-[38px] font-extrabold leading-none tracking-[-0.03em] sm:text-[46px]", r.netCents < 0 ? "text-bad-ink" : "text-ink")}>
-              {formatMUR(r.netCents)}
-            </p>
-            <p className="mt-2 text-[13.5px] text-body">
-              {r.netMarginPct == null ? "No sales this month, so there is no margin to show." : (
-                <>That is <b className="num">{pctLabel(r.netMarginPct)}</b> of the {formatMUR(r.revenueCents)} sold.</>
-              )}
-            </p>
-            <div className="mt-3 flex flex-col gap-1.5">
-              <Delta label={`against ${prevName}`} d={data.deltaVsLastMonth} hasBase />
-              <Delta label={`against ${monthLabel(data.previousYear?.month ?? data.month)}`} d={data.deltaVsLastYear} hasBase={data.deltaVsLastYear != null} />
-            </div>
-          </div>
-          <dl className="grid min-w-[260px] flex-1 grid-cols-3 gap-3 sm:max-w-[520px]">
-            {[
-              ["Sales (no VAT)", formatMUR(r.revenueCents), `${r.invoiceCount} invoices${r.creditNoteCount ? `, ${r.creditNoteCount} credit notes` : ""}`],
-              ["Gross profit", formatMUR(r.grossCents), `${pctLabel(r.grossMarginPct)} margin`],
-              ["Bills of the month", formatMUR(r.expensesCents), r.stockBoughtCents ? `${formatMUR(r.stockBoughtCents)} stock left out` : "all counted"],
-            ].map(([label, value, note]) => (
-              <div key={label} className="rounded-2xl bg-sub p-3.5">
-                <dt className="text-[11.5px] font-bold text-muted">{label}</dt>
-                <dd className="num mt-1 text-[16px] font-extrabold text-ink">{value}</dd>
-                <dd className="mt-0.5 text-[11.5px] text-muted">{note}</dd>
-              </div>
-            ))}
-          </dl>
-        </div>
-      </section>
-
-      {r.revenueCents > 0 && r.unknownCostRevenueCents * 5 > r.revenueCents && (
-        <div role="note" className={cn("flex items-start gap-3 rounded-2xl px-4 py-3.5 text-[13.5px] leading-6", TONE_SOFT.warn)}>
-          <AlertTriangle size={18} aria-hidden className="mt-1 shrink-0" />
+    <div className="flex flex-col gap-4">
+      {tooHigh && (
+        <aside role="note" className={cn("pnl-rise flex gap-3 rounded-2xl px-5 py-4 text-[14px] leading-6", TONE_SOFT.warn)}>
+          <CircleAlert size={18} className="mt-1 shrink-0" aria-hidden />
           <p>
-            <b>The profit figures are too high.</b> {formatMUR(r.unknownCostRevenueCents)} of the sales ({pctLabel(Math.round((r.unknownCostRevenueCents / r.revenueCents) * 1000) / 10)}) have no cost on record, so they count as pure profit.
-            Enter a cost price for those products (or scan the supplier bill) and the next sales will show their real margin.
+            <b>Treat this profit as too high.</b> {formatMUR(r.unknownCostRevenueCents)} of the sales ({pctLabel(Math.round((r.unknownCostRevenueCents / r.revenueCents) * 1000) / 10)}) have no cost on record, so every rupee of them is counted as kept. Enter a cost price for those products, or scan the supplier bill, and the next sales show their real margin.
           </p>
-        </div>
+        </aside>
       )}
 
-      {/* leaks */}
-      <section aria-label="Where profit is leaking" className="grid gap-3 md:grid-cols-3">
-        <div className={cn("rounded-2xl p-4", l.supplierIncreases.count ? TONE_SOFT.warn : TONE_SOFT.neutral)}>
-          <p className="flex items-center gap-2 text-[12px] font-extrabold uppercase tracking-[0.08em]"><TrendingDown size={14} aria-hidden /> Supplier increases</p>
-          <p className="num mt-1.5 text-[18px] font-extrabold">
-            {l.supplierIncreases.count === 0 ? "None this month" : `Costs about ${formatMUR(l.supplierIncreases.extraCostCents)} more`}
-          </p>
-          <p className="mt-1 text-[12.5px] leading-5">
-            {l.supplierIncreases.count === 0
-              ? "No product cost went up on a confirmed supplier bill."
-              : `${l.supplierIncreases.count} ${l.supplierIncreases.count === 1 ? "product costs" : "products cost"} more to buy. ${l.supplierIncreases.top[0] ? `Biggest: ${l.supplierIncreases.top[0].name} (${formatMUR(Math.round(l.supplierIncreases.top[0].fromCost * 100))} to ${formatMUR(Math.round(l.supplierIncreases.top[0].toCost * 100))}).` : ""}`}
-          </p>
-          <Link href="/purchases/invoices" className="mt-2 inline-flex min-h-9 items-center text-[12.5px] font-bold underline-offset-2 hover:underline">See the supplier bills</Link>
-        </div>
-        <div className={cn("rounded-2xl p-4", l.belowTarget.count ? TONE_SOFT.bad : TONE_SOFT.neutral)}>
-          <p className="flex items-center gap-2 text-[12px] font-extrabold uppercase tracking-[0.08em]"><AlertTriangle size={14} aria-hidden /> Sold under target</p>
-          <p className="num mt-1.5 text-[18px] font-extrabold">{l.belowTarget.count === 0 ? "None this month" : `${l.belowTarget.count} ${l.belowTarget.count === 1 ? "sale line" : "sale lines"}`}</p>
-          <p className="mt-1 text-[12.5px] leading-5">
-            {l.belowTarget.count === 0
-              ? `Every line with a known cost kept the ${data.targetMarginPct.toFixed(0)}% target margin.`
-              : `Under the ${data.targetMarginPct.toFixed(0)}% target margin: about ${formatMUR(l.belowTarget.shortfallCents)} less profit than the target.`}
-          </p>
-          <Link href={`/reports/profit-and-loss?m=${data.month}&tab=products`} className="mt-2 inline-flex min-h-9 items-center text-[12.5px] font-bold underline-offset-2 hover:underline">See which products</Link>
-        </div>
-        <div className={cn("rounded-2xl p-4", l.noCostRevenueCents ? TONE_SOFT.info : TONE_SOFT.neutral)}>
-          <p className="flex items-center gap-2 text-[12px] font-extrabold uppercase tracking-[0.08em]"><Boxes size={14} aria-hidden /> No cost on record</p>
-          <p className="num mt-1.5 text-[18px] font-extrabold">{formatMUR(l.noCostRevenueCents)}</p>
-          <p className="mt-1 text-[12.5px] leading-5">
-            {l.noCostRevenueCents === 0
-              ? "Every sale has a cost behind it."
-              : `Sold on ${r.unknownCostLines} ${r.unknownCostLines === 1 ? "line" : "lines"} with no cost to compare (typed-in lines, or products that are not stocked). Counted as sales, not guessed as profit.`}
-          </p>
-        </div>
+      <section aria-label="Headline figures" className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <Kpi index={0} emph label="Net profit" cents={r.netCents} previous={prev?.netCents ?? null} trend={trend((t) => t.netCents)} upIsGood />
+        <Kpi index={1} label="Sales, without VAT" cents={r.revenueCents} previous={prev?.revenueCents ?? null} trend={trend((t) => t.revenueCents)} upIsGood />
+        <Kpi index={2} label="Gross profit" cents={r.grossCents} previous={prev?.grossCents ?? null} trend={trend((t) => t.grossCents)} upIsGood />
+        <Kpi index={3} label="Bills of the month" cents={r.expensesCents} previous={prev?.expensesCents ?? null} trend={trend((t) => t.expensesCents)} upIsGood={false} />
       </section>
 
-      {noSales ? (
-        <div className="rounded-3xl border border-dashed border-line-2 bg-card px-6 py-14 text-center">
-          <p className="text-[15px] font-bold text-ink">Nothing was invoiced or billed in {monthName}.</p>
-          <p className="mx-auto mt-1 max-w-md text-[13px] text-muted">Pick another month above. Invoices count on the day they were issued, bills on the bill date.</p>
-        </div>
-      ) : (
-        <>
-          <section className="rounded-3xl border border-line bg-card p-5 sm:p-6" aria-labelledby="wf-heading">
-            <h2 id="wf-heading" className="font-display text-[19px] font-bold text-ink">From sales to profit</h2>
-            <p className="mt-1 text-[13px] text-muted">Each bar adds or takes away from the one before it.</p>
-            <Waterfall
-              className="mt-3"
-              steps={[
-                { label: "Sales", cents: r.revenueCents, kind: "total" },
-                { label: "Cost of goods", cents: -r.cogsCents, kind: "delta" },
-                { label: "Gross profit", cents: r.grossCents, kind: "total", note: `${pctLabel(r.grossMarginPct)} margin` },
-                { label: "Bills", cents: -r.expensesCents, kind: "delta" },
-                { label: "Net profit", cents: r.netCents, kind: "total", note: `${pctLabel(r.netMarginPct)} margin` },
-              ]}
-            />
-          </section>
-
-          <section className="rounded-3xl border border-line bg-card p-5 sm:p-6" aria-labelledby="day-heading">
-            <h2 id="day-heading" className="font-display text-[19px] font-bold text-ink">Profit building up through the month</h2>
-            <p className="mt-1 text-[13px] text-muted">Each day&apos;s gross profit minus that day&apos;s bills, added up. Dashed is {prevName}.</p>
-            <ProfitChart
-              className="mt-3"
-              days={days}
-              current={r.daily.map((d) => ({ day: Number(d.date.slice(8, 10)), profitCents: d.profitCents, cumulativeCents: d.cumulativeCents }))}
-              previous={data.previousDaily}
-            />
-            <details className="mt-3 text-[13px]">
-              <summary className="min-h-10 cursor-pointer font-bold text-link">Show the daily figures as a table</summary>
-              <div className="mt-2 max-h-72 overflow-auto rounded-xl border border-line">
-                <table className="w-full text-left">
-                  <thead>
-                    <tr className="bg-sub text-[11px] font-extrabold uppercase tracking-[0.08em] text-th">
-                      <th scope="col" className="px-3 py-2">Day</th>
-                      <th scope="col" className="px-3 py-2 text-right">Sales</th>
-                      <th scope="col" className="px-3 py-2 text-right">Cost of goods</th>
-                      <th scope="col" className="px-3 py-2 text-right">Bills</th>
-                      <th scope="col" className="px-3 py-2 text-right">Profit</th>
-                      <th scope="col" className="px-3 py-2 text-right">Running total</th>
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+        <section aria-labelledby="built" className={cn(CARD, "pnl-rise flex min-w-0 flex-col gap-3 px-6 pb-4 pt-5")} style={{ ["--d" as string]: "0.3s" }}>
+          <div>
+            <h2 id="built" className={H2}>How the profit built up</h2>
+            <p className="mt-1 text-[14px] text-muted">Each day&apos;s gross profit minus that day&apos;s bills, added up.</p>
+          </div>
+          <ProfitChart
+            days={daysInMonth(data.month)}
+            current={r.daily.map((d) => ({ day: Number(d.date.slice(8, 10)), profitCents: d.profitCents, cumulativeCents: d.cumulativeCents }))}
+            previous={data.previousDaily}
+            monthName={shortName}
+            previousName={prevShort}
+          />
+          <details className="text-[13px]">
+            <summary className="min-h-10 cursor-pointer font-semibold text-link">Show the daily figures as a table</summary>
+            <div className="mt-2 max-h-72 overflow-auto rounded-xl border border-line">
+              <table className="w-full text-left">
+                <thead>
+                  <tr className="bg-sub text-[11px] font-bold uppercase tracking-[0.08em] text-th">
+                    <th scope="col" className="px-3 py-2">Day</th>
+                    <th scope="col" className="px-3 py-2 text-right">Sales</th>
+                    <th scope="col" className="px-3 py-2 text-right">Goods cost</th>
+                    <th scope="col" className="px-3 py-2 text-right">Bills</th>
+                    <th scope="col" className="px-3 py-2 text-right">Profit</th>
+                    <th scope="col" className="px-3 py-2 text-right">Running total</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {r.daily.map((d) => (
+                    <tr key={d.date} className="border-t border-line">
+                      <th scope="row" className="num px-3 py-2 font-semibold text-body">{d.date.slice(8)}</th>
+                      <td className="num px-3 py-2 text-right">{formatMUR(d.revenueCents)}</td>
+                      <td className="num px-3 py-2 text-right">{formatMUR(d.cogsCents)}</td>
+                      <td className="num px-3 py-2 text-right">{formatMUR(d.expensesCents)}</td>
+                      <td className="num px-3 py-2 text-right font-bold">{formatMUR(d.profitCents)}</td>
+                      <td className="num px-3 py-2 text-right">{formatMUR(d.cumulativeCents)}</td>
                     </tr>
-                  </thead>
-                  <tbody>
-                    {r.daily.map((d) => (
-                      <tr key={d.date} className="border-t border-line">
-                        <th scope="row" className="num px-3 py-2 font-semibold text-body">{d.date.slice(8)}</th>
-                        <td className="num px-3 py-2 text-right">{formatMUR(d.revenueCents)}</td>
-                        <td className="num px-3 py-2 text-right">{formatMUR(d.cogsCents)}</td>
-                        <td className="num px-3 py-2 text-right">{formatMUR(d.expensesCents)}</td>
-                        <td className="num px-3 py-2 text-right font-bold">{formatMUR(d.profitCents)}</td>
-                        <td className="num px-3 py-2 text-right">{formatMUR(d.cumulativeCents)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </details>
-          </section>
-        </>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </details>
+        </section>
+
+        <section aria-labelledby="split" className={cn(CARD, "pnl-rise flex min-w-0 flex-col gap-4 px-6 pb-5 pt-5")} style={{ ["--d" as string]: "0.4s" }}>
+          <div>
+            <h2 id="split" className={H2}>Where each Rs 100 of sales went</h2>
+            <p className="mt-1 text-[14px] text-muted">Out of {formatMUR(r.revenueCents)} sold.</p>
+          </div>
+          <SplitBar revenueCents={r.revenueCents} cogsCents={r.cogsCents} expensesCents={r.expensesCents} />
+          <div className="mt-auto grid grid-cols-2 gap-3">
+            <div className="rounded-[10px] bg-sub px-3.5 py-3"><span className="block text-[12.5px] font-medium text-muted">Gross margin</span><span className="num mt-1.5 block text-[20px] font-bold leading-none text-ink">{pctLabel(r.grossMarginPct)}</span></div>
+            <div className="rounded-[10px] bg-sub px-3.5 py-3"><span className="block text-[12.5px] font-medium text-muted">Net margin</span><span className="num mt-1.5 block text-[20px] font-bold leading-none text-ink">{pctLabel(r.netMarginPct)}</span></div>
+          </div>
+        </section>
+      </div>
+
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+        <section aria-labelledby="stmt" className={cn(CARD, "pnl-rise min-w-0 px-6 pb-3 pt-5")} style={{ ["--d" as string]: "0.5s" }}>
+          <h2 id="stmt" className={H2}>The month, line by line</h2>
+          <div className="mt-2 overflow-x-auto">
+            <table className="w-full min-w-[480px] text-left">
+              <thead>
+                <tr className="text-[13px] font-medium text-muted">
+                  <th scope="col" className="py-3"><span className="sr-only">Line</span></th>
+                  <th scope="col" className="px-2.5 py-3 text-right font-semibold text-ink">{shortName}</th>
+                  <th scope="col" className="px-2.5 py-3 text-right font-medium">{prev ? prevShort : "Last month"}</th>
+                  <th scope="col" className="px-2.5 py-3 text-right font-medium">Change</th>
+                  <th scope="col" className="py-3 pl-2.5 text-right font-medium">%</th>
+                </tr>
+              </thead>
+              <tbody>
+                {lines.map((row) => {
+                  const d = delta(row.cur, row.was);
+                  const tone = !d || d.cents === 0 ? "text-muted" : (d.cents > 0) === row.good ? TONE_TEXT.good : TONE_TEXT.bad;
+                  return (
+                    <tr key={row.label} className={cn("border-t border-line transition-colors hover:bg-sub", row.strong && "bg-sub/60")}>
+                      <th scope="row" className={cn("py-3.5 pl-2.5 pr-2 text-[14.5px] text-ink", row.strong ? "font-bold" : "font-medium")}>{row.label}</th>
+                      <td className={cn("num px-2.5 py-3.5 text-right text-[14.5px] text-ink", row.strong ? "font-bold" : "font-medium")}>{formatMUR(row.cur)}</td>
+                      <td className="num px-2.5 py-3.5 text-right text-[14px] text-muted">{row.was == null ? "-" : formatMUR(row.was)}</td>
+                      <td className={cn("num px-2.5 py-3.5 text-right text-[14px] font-medium", tone)}>{d ? signedMUR(d.cents) : "-"}</td>
+                      <td className={cn("num py-3.5 pl-2.5 pr-2.5 text-right text-[14px] font-medium", tone)}>{d?.pct != null ? signedPct(d.pct) : "-"}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          <p className="mb-2 mt-1 text-[12.5px] text-muted">Without VAT. A rise in goods cost or bills is shown in red.</p>
+        </section>
+
+        <section aria-labelledby="look" className={cn(CARD, "pnl-rise min-w-0 px-6 pb-2 pt-5")} style={{ ["--d" as string]: "0.6s" }}>
+          <h2 id="look" className={H2}>Worth a look</h2>
+          {attention.length === 0 ? (
+            <p className="py-5 text-[14px] text-muted">Nothing is leaking this month: no supplier price rises, and every sale with a known cost kept your {data.targetMarginPct.toFixed(0)}% margin.</p>
+          ) : (
+            <ul className="mt-2">
+              {attention.map(({ key, Icon, tone, title, text, href, cta }) => (
+                <li key={key} className="flex gap-3.5 border-t border-line py-3.5 first:border-t-0">
+                  <span aria-hidden className={cn("grid size-9 shrink-0 place-items-center rounded-[10px]", TONE_SOFT[tone])}><Icon size={18} /></span>
+                  <div className="flex min-w-0 flex-col gap-1">
+                    <span className="text-[14.5px] font-semibold leading-snug text-ink">{title}</span>
+                    <span className="text-[13.5px] leading-relaxed text-muted">{text}</span>
+                    {href && <Link href={href} className="inline-flex min-h-9 items-center text-[13.5px] font-semibold text-link hover:underline">{cta} →</Link>}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      </div>
+
+      {top.length > 0 && (
+        <section aria-labelledby="top" className={cn(CARD, "pnl-rise px-6 pb-2 pt-5")} style={{ ["--d" as string]: "0.7s" }}>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 id="top" className={H2}>Top earners this month</h2>
+            <Link href={`/reports/profit-and-loss?m=${data.month}&tab=products`} className="inline-flex min-h-11 items-center text-[14px] font-semibold text-link hover:underline">View all {r.products.length} →</Link>
+          </div>
+          <ol className="mt-1">
+            {top.map((p, i) => (
+              <li key={p.key} className="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-line py-3.5 transition-colors hover:bg-sub">
+                <span className="min-w-0 flex-[1_1_220px] pl-1 text-[14.5px] font-medium leading-snug text-ink">
+                  {p.name}
+                  <span className="block text-[12.5px] font-normal text-muted">{[p.kind === "service" ? "Service" : "Product", p.category].filter(Boolean).join(" · ")}</span>
+                </span>
+                <span className="h-2 min-w-0 flex-[2_1_220px] rounded bg-band" aria-hidden>
+                  <span className="pnl-grow block h-2 rounded bg-brand" style={{ width: `${((p.profitCents ?? 0) / topMax) * 100}%`, ["--d" as string]: `${0.9 + i * 0.1}s` }} />
+                </span>
+                <span className="num w-28 text-right text-[14.5px] font-semibold text-ink">{formatMUR(p.profitCents ?? 0)}</span>
+                <span className="num w-14 pr-1 text-right text-[13.5px] text-muted">{pctLabel(p.marginPct)}</span>
+              </li>
+            ))}
+          </ol>
+        </section>
       )}
 
-      {/* how to read it */}
-      <section className="rounded-3xl border border-line bg-sub p-5 text-[13px] leading-6 text-body" aria-label="How these figures are worked out">
-        <h2 className="font-display text-[15px] font-bold text-ink">How these figures are worked out</h2>
-        <ul className="mt-2 list-disc space-y-1 pl-5">
+      <details className="mt-2 text-[13.5px] leading-6 text-body">
+        <summary className="min-h-10 cursor-pointer font-semibold text-ink">How these figures are worked out</summary>
+        <ul className="mt-2 list-disc space-y-1.5 pl-5 text-muted">
           <li>Sales are invoices on the day they were issued, minus credit notes, without VAT. VAT is left out of every figure.</li>
-          <li>Cost of goods is what the stock record says each item cost on the day it was sold, not today&apos;s cost.</li>
-          <li>Bills count on the bill date. A supplier bill for <b>stock</b> is left out here ({formatMUR(r.stockBoughtCents)} this month) because that stock reaches the profit when it is sold. Freight, non-stock items and bills you typed in yourself stay in.</li>
-          {r.discountAdjustmentCents !== 0 && <li>Discounts given on whole invoices took {formatMUR(Math.abs(r.discountAdjustmentCents))} {r.discountAdjustmentCents < 0 ? "off" : "on"} the product lines (shown as its own row in Profit per product).</li>}
-          {r.unbilledJobMaterialsCents !== 0 && <li>{formatMUR(r.unbilledJobMaterialsCents)} of materials went into jobs that have no invoice yet. They are not counted until the job is invoiced.</li>}
+          <li>Goods cost is what the stock record says each item cost on the day it was sold, not today&apos;s cost.</li>
+          <li>Bills count on the bill date. A supplier bill for <b className="text-body">stock</b> ({formatMUR(r.stockBoughtCents)} this month) is left out, because that stock reaches the profit when it is sold. Freight, non-stock items and bills you typed in yourself stay in.</li>
+          {r.discountAdjustmentCents !== 0 && <li>Discounts on whole invoices took {formatMUR(Math.abs(r.discountAdjustmentCents))} {r.discountAdjustmentCents < 0 ? "off" : "on"} the product lines; they show as their own row under Every product.</li>}
+          {r.unbilledJobMaterialsCents !== 0 && <li>{formatMUR(r.unbilledJobMaterialsCents)} of materials went into jobs with no invoice yet. They are not counted until the job is invoiced.</li>}
+          <li>{r.invoiceCount} {r.invoiceCount === 1 ? "invoice" : "invoices"}{r.creditNoteCount ? ` and ${r.creditNoteCount} credit ${r.creditNoteCount === 1 ? "note" : "notes"}` : ""} are in this month.</li>
         </ul>
-      </section>
+      </details>
     </div>
   );
 }

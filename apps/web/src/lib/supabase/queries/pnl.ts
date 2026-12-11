@@ -196,17 +196,19 @@ export interface PnlPageData {
   from: string;
   to: string;
   result: PnlResult;
-  previousMonth: { month: string; netCents: number; revenueCents: number; grossCents: number } | null;
-  previousYear: { month: string; netCents: number; revenueCents: number; grossCents: number } | null;
+  previousMonth: { month: string; netCents: number; revenueCents: number; cogsCents: number; grossCents: number; expensesCents: number } | null;
+  previousYear: { month: string; netCents: number; revenueCents: number; cogsCents: number; grossCents: number; expensesCents: number } | null;
   deltaVsLastMonth: ReturnType<typeof delta>;
   deltaVsLastYear: ReturnType<typeof delta>;
   /** Last month's day-by-day cumulative profit, for the overlay. */
   previousDaily: { day: number; cumulativeCents: number }[];
+  /** The six months up to and including this one (oldest first): the little trend lines on the cards. */
+  trend: { month: string; revenueCents: number; grossCents: number; expensesCents: number; netCents: number }[];
   leaks: PnlLeaks;
   targetMarginPct: number;
 }
 
-const totals = (r: PnlResult) => ({ revenueCents: r.revenueCents, grossCents: r.grossCents, netCents: r.netCents });
+const totals = (r: PnlResult) => ({ revenueCents: r.revenueCents, cogsCents: r.cogsCents, grossCents: r.grossCents, expensesCents: r.expensesCents, netCents: r.netCents });
 
 export function resolveMonth(raw: string | undefined): { month: string; currentMonth: string } {
   const currentMonth = muToday().slice(0, 7);
@@ -219,10 +221,14 @@ export async function getPnlPageData(requestedMonth: string | undefined): Promis
   const range = monthRange(month);
   const prevMonth = shiftMonth(month, -1);
   const prevYear = shiftMonth(month, -12);
-  const [currentInput, prevInput, yearInput] = await Promise.all([
+  // the four months before last month: one read, cut into months below (computePnl filters by date)
+  const olderFrom = monthRange(shiftMonth(month, -5)).from;
+  const olderTo = monthRange(shiftMonth(month, -2)).to;
+  const [currentInput, prevInput, yearInput, olderInput] = await Promise.all([
     loadPnlInput(sb, range.from, range.to),
     loadPnlInput(sb, monthRange(prevMonth).from, monthRange(prevMonth).to),
     loadPnlInput(sb, monthRange(prevYear).from, monthRange(prevYear).to),
+    loadPnlInput(sb, olderFrom, olderTo),
   ]);
   const result = computePnl(currentInput);
   const prev = computePnl(prevInput);
@@ -249,6 +255,15 @@ export async function getPnlPageData(requestedMonth: string | undefined): Promis
     }))
     .map((h) => ({ ...h, extraCostCents: Math.round((h.toCost - h.fromCost) * h.unitsSold * 100) }));
 
+  const trend = [-5, -4, -3, -2].map((back) => {
+    const m = shiftMonth(month, back);
+    const r = computePnl({ ...olderInput, from: monthRange(m).from, to: monthRange(m).to });
+    return { month: m, revenueCents: r.revenueCents, grossCents: r.grossCents, expensesCents: r.expensesCents, netCents: r.netCents };
+  });
+  for (const [m, r] of [[prevMonth, prev], [month, result]] as const) {
+    trend.push({ month: m, revenueCents: r.revenueCents, grossCents: r.grossCents, expensesCents: r.expensesCents, netCents: r.netCents });
+  }
+
   const previousDaily = prev.daily.map((d) => ({ day: Number(d.date.slice(8, 10)), cumulativeCents: d.cumulativeCents }));
 
   return {
@@ -262,6 +277,7 @@ export async function getPnlPageData(requestedMonth: string | undefined): Promis
     deltaVsLastMonth: delta(result.netCents, prev.netCents),
     deltaVsLastYear: year.revenueCents === 0 && year.netCents === 0 && year.expensesCents === 0 ? null : delta(result.netCents, year.netCents),
     previousDaily,
+    trend,
     leaks: {
       supplierIncreases: {
         count: increases.length,

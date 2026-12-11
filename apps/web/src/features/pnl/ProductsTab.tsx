@@ -110,7 +110,7 @@ export function ProductsTab({
         </p>
       )}
 
-      <div className="@container overflow-hidden rounded-3xl border border-line bg-card">
+      <div className="@container pnl-rise rounded-2xl border border-line bg-card shadow-[0_1px_2px_rgba(16,24,40,0.04)] overflow-hidden">
         <div className="hidden grid-cols-[minmax(200px,2fr)_64px_112px_112px_116px_76px] items-center gap-3 border-b border-line bg-sub px-5 py-1 @[760px]:grid">
           <span className="text-[11px] font-extrabold uppercase tracking-[0.08em] text-th">Product</span>
           <span className="text-right"><SortBtn k="units" sort={sort} onSort={setSort}>Units</SortBtn></span>
@@ -155,7 +155,7 @@ export function ProductsTab({
                     <span className="text-right">
                       <span className={cn("num block text-[14px] font-extrabold", row.profitCents == null ? "text-muted" : row.profitCents < 0 ? "text-bad-ink" : "text-ink")}>{row.profitCents == null ? "Unknown" : formatMUR(row.profitCents)}</span>
                       <span className="num block text-[11.5px] text-muted @[760px]:hidden">Sales {formatMUR(row.revenueCents)} · {row.units}</span>
-                      {row.profitCents != null && <span className="mt-1 hidden h-1 rounded bg-band @[760px]:block" aria-hidden><span className={cn("block h-full rounded", row.profitCents < 0 ? "bg-rose" : "bg-mint")} style={{ width: `${Math.max(3, (Math.abs(row.profitCents) / maxProfit) * 100)}%` }} /></span>}
+                      {row.profitCents != null && <span className="mt-1 hidden h-1 rounded bg-band @[760px]:block" aria-hidden><span className={cn("block h-full rounded", row.profitCents < 0 ? "bg-rose" : "bg-brand")} style={{ width: `${Math.max(3, (Math.abs(row.profitCents) / maxProfit) * 100)}%` }} /></span>}
                     </span>
                     <span className={cn("num hidden text-right text-[13px] font-semibold @[760px]:block", row.marginPct != null && row.marginPct < targetPct ? "text-warn-ink" : "text-body")}>{pctLabel(row.marginPct)}</span>
                   </button>

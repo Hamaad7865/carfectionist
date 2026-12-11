@@ -802,3 +802,23 @@
   }
 }
 
+
+/* ── Profit & loss motion ──────────────────────────────────────────────────
+   Class names are prefixed pnl- and used only on that page. Everything moves
+   only for people who have not asked for less motion; with reduced motion the
+   page simply shows its final state. "backwards" fill, so once an animation has
+   run the element goes back to its own style and hover transforms still work. */
+@keyframes pnl-rise { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+@keyframes pnl-draw { from { stroke-dasharray: 1; stroke-dashoffset: 1; } to { stroke-dasharray: 1; stroke-dashoffset: 0; } }
+@keyframes pnl-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes pnl-grow { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+@keyframes pnl-pop { from { opacity: 0; transform: scale(0.2); } to { opacity: 1; transform: scale(1); } }
+@media (prefers-reduced-motion: no-preference) {
+  .pnl-rise { animation: pnl-rise 0.7s cubic-bezier(0.2, 0.7, 0.2, 1) backwards; animation-delay: var(--d, 0s); }
+  .pnl-draw { animation: pnl-draw 1.5s cubic-bezier(0.3, 0.6, 0.2, 1) backwards; animation-delay: var(--d, 0.35s); }
+  .pnl-fade { animation: pnl-fade 1s ease backwards; animation-delay: var(--d, 0.9s); }
+  .pnl-grow { transform-origin: left center; animation: pnl-grow 0.9s cubic-bezier(0.2, 0.7, 0.2, 1) backwards; animation-delay: var(--d, 0s); }
+  .pnl-pop { transform-box: fill-box; transform-origin: center; animation: pnl-pop 0.5s cubic-bezier(0.3, 1.5, 0.5, 1) backwards; animation-delay: var(--d, 1.6s); }
+  .pnl-lift { transition: transform 0.25s ease, box-shadow 0.25s ease; }
+  .pnl-lift:hover { transform: translateY(-3px); box-shadow: 0 10px 28px -12px rgba(16, 24, 40, 0.28); }
+}
