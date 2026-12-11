@@ -6,6 +6,7 @@ import {
   lineAllowanceCents,
   type Allowance,
   type AllowanceLineInput,
+  type DiscountPolicy,
 } from "@/lib/money";
 
 export type DiscountKind = "percent" | "amount";
@@ -156,6 +157,63 @@ export function addProduct(b: Basket, p: CounterProduct): Basket {
       ? b.lines.map((l, j) => (j === i ? { ...l, qty: l.qty + 1 } : l))
       : [...b.lines, { product: p, qty: 1 }],
   );
+}
+
+/** A line typed at the till carries a synthetic id and saves with product_id = null — the same
+ *  marker the tablet uses (CartLine.ADHOC_PREFIX). */
+export const ADHOC_PREFIX = "adhoc:";
+export const isAdhocId = (id: string) => id.startsWith(ADHOC_PREFIX);
+
+export interface AdhocLineInput {
+  /** Unique per typed line, so two typed lines never merge into one. */
+  id: string;
+  name: string;
+  /** What was typed: the shelf price when the shop quotes gross, else the VAT-exclusive one. */
+  priceCents: number;
+  /** "Billed by" — only meaningful on a shop with several companies; null leaves it with the main one. */
+  companyId: string | null;
+  vatRate: number;
+  priceIncludesVat: boolean;
+  policy: DiscountPolicy;
+}
+
+/** Type a one-off line (description + price). Always its own line; blank or unpriced is ignored. */
+export function addAdhocLine(b: Basket, a: AdhocLineInput): Basket {
+  if (b.pending) return refuse(b);
+  const name = a.name.trim();
+  if (!name || !(a.priceCents > 0)) return b;
+  const product: CounterProduct = {
+    id: ADHOC_PREFIX + a.id,
+    name,
+    kind: "adhoc",
+    category: null,
+    priceCents: a.priceCents,
+    vatRate: a.vatRate,
+    discountPolicy: a.policy,
+    priceIncludesVat: a.priceIncludesVat,
+    barcode: null,
+    photoUrl: null,
+    isStocked: false,
+    legalEntityId: a.companyId,
+    shopQty: 0,
+    warehouseQty: 0,
+  };
+  return withLines(b, [...b.lines, { product, qty: 1 }]);
+}
+
+/** A cart line as counterSaleAction / keepCartAction take it. A typed line sends its own
+ *  description and price (the server prices catalogue lines itself, never from the client). */
+export function counterLineInput(l: CartLine) {
+  return {
+    productId: l.product.id,
+    qty: l.qty,
+    discountKind: l.discountKind,
+    discountPct: l.discountPct,
+    discountAmountCents: l.discountAmountCents,
+    ...(isAdhocId(l.product.id)
+      ? { adhoc: { title: l.product.name, unitCents: l.product.priceCents, legalEntityId: l.product.legalEntityId ?? null } }
+      : {}),
+  };
 }
 
 export function setQty(b: Basket, productId: string, qty: number): Basket {

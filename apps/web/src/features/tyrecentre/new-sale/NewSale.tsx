@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { AlertTriangle, ArrowRight, Car, RotateCcw, ScanBarcode, Search } from "lucide-react";
+import { AlertTriangle, ArrowRight, Car, Plus, RotateCcw, ScanBarcode, Search } from "lucide-react";
 import { toast } from "sonner";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Kbd } from "@/components/ui/kbd";
@@ -13,7 +13,7 @@ import { Segmented } from "@/components/tyrecentre/primitives";
 import { TC_MICRO, TC_ROUND } from "@/components/tyrecentre/tc";
 import { TcCard } from "@/components/tyrecentre/TcCard";
 import { ReceiptCard } from "@/components/pdf/ReceiptCard";
-import { parseMoneyInput } from "@/lib/money";
+import { parseMoneyInput, policyOf } from "@/lib/money";
 import { formatTyreSize, type SaleCategory } from "@/lib/tyrecentre/tyre-size";
 import type { TyreSaleRef, SaleVehicle } from "@/lib/supabase/queries/tyrecentre-sale";
 import type { ReceiptData } from "@/lib/supabase/queries/receipt";
@@ -24,6 +24,8 @@ import { getReceiptDataAction } from "@/features/counter/receipt-action";
 import {
   EMPTY_BASKET,
   addProduct,
+  addAdhocLine,
+  counterLineInput,
   patchLine as patchLineIn,
   pickCustomer,
   setApprovedMax,
@@ -56,6 +58,7 @@ import { ProductTile } from "./ProductTile";
 import { CartPanel, METHOD_LABEL, type PayMethod, type SplitRow } from "./CartPanel";
 import { CustomerPicker } from "./CustomerPicker";
 import { PaidPanel, type PaidSale } from "./PaidPanel";
+import { AdhocDialog } from "./AdhocDialog";
 
 const PAGE = 90;
 const CHIPS: { value: SaleCategory | "all"; label: string; dot?: string }[] = [
@@ -114,6 +117,7 @@ export function NewSale({ data, canPrice, shopLabel }: { data: TyreSaleRef; canP
   const [allocation, setAllocation] = useState("proportional");
   const [quoteChoice, setQuoteChoice] = useState(false);
   const [pricing, setPricing] = useState<TyreSaleRef["products"][number] | null>(null);
+  const [adhocOpen, setAdhocOpen] = useState(false);
   const [history, setHistory] = useState<CarVisit[]>([]);
   // This sale's identity — the idempotency key and the id its invoice is drafted under.
   // Rotated together whenever a ticket ends (see CounterSale for why the draft id is named up front).
@@ -202,6 +206,20 @@ export function NewSale({ data, canPrice, shopLabel }: { data: TyreSaleRef; canP
     setBasket(next);
   };
   const patchLine = (id: string, patch: Partial<CartLine>) => setBasket((b) => patchLineIn(b, id, patch));
+  // A line typed at the till. The server decides VAT and the gross flag again from the same
+  // settings; this only keeps the screen's figures on them.
+  const addAdhoc = ({ name, priceCents, companyId }: { name: string; priceCents: number; companyId: string | null }) => {
+    const co = data.companies.find((c) => c.id === companyId) ?? mainCompany;
+    setBasket((b) => addAdhocLine(b, {
+      id: crypto.randomUUID(),
+      name,
+      priceCents,
+      companyId,
+      vatRate: co.vatRegistered ? data.vatDefault : 0,
+      priceIncludesVat: data.pricesInclVat,
+      policy: policyOf(null, "service", data.posRules.policyDefaults),
+    }));
+  };
 
   function resetSale() {
     setBasket(EMPTY_BASKET);
@@ -240,7 +258,7 @@ export function NewSale({ data, canPrice, shopLabel }: { data: TyreSaleRef; canP
       customerId: basket.customerId ?? undefined,
       customerName: basket.customer.trim() || undefined,
       vehicleId: basket.customerId && vehicle ? vehicle.id : undefined,
-      lines: lines.map((l) => ({ productId: l.product.id, qty: l.qty, discountKind: l.discountKind, discountPct: l.discountPct, discountAmountCents: l.discountAmountCents })),
+      lines: lines.map(counterLineInput),
       // Several companies: no whole-sale discount, each company's bill its own (owner rule).
       ...(several
         ? { companyDiscounts: companyDiscountsPayload(bills), allocation: method === "split" ? allocation : undefined }
@@ -309,7 +327,7 @@ export function NewSale({ data, canPrice, shopLabel }: { data: TyreSaleRef; canP
       as,
       customerId: basket.customerId,
       vehicleId: vehicle?.id,
-      lines: basket.lines.map((l) => ({ productId: l.product.id, qty: l.qty, discountKind: l.discountKind, discountPct: l.discountPct, discountAmountCents: l.discountAmountCents })),
+      lines: basket.lines.map(counterLineInput),
       ...(several
         ? { companyDiscounts: companyDiscountsPayload(bills), quotes }
         : { orderDiscountKind: basket.orderDiscKind, orderDiscountValue: basket.orderDiscValue, orderDiscountReason: basket.orderDiscReason }),
@@ -469,6 +487,15 @@ export function NewSale({ data, canPrice, shopLabel }: { data: TyreSaleRef; canP
                   ),
                 }))}
               />
+              <button
+                type="button"
+                disabled={frozen}
+                onClick={() => setAdhocOpen(true)}
+                title="A one-off service or product, priced by hand"
+                className="inline-flex h-10 items-center gap-2 rounded-full border border-dashed border-tc-line-2 bg-white px-4 text-[13px] font-semibold text-tc-muted hover:text-tc-ink disabled:opacity-50"
+              >
+                <Plus className="size-4" /> Ad-hoc line
+              </button>
               <DropdownMenu>
                 <DropdownMenuTrigger className={`${TC_MICRO} ml-auto rounded-full px-2 py-1 hover:text-tc-ink`}>
                   Sort · {SORT_LABEL[sort]}
@@ -657,6 +684,15 @@ export function NewSale({ data, canPrice, shopLabel }: { data: TyreSaleRef; canP
           }}
         />
       )}
+
+      <AdhocDialog
+        open={adhocOpen}
+        onOpenChange={setAdhocOpen}
+        pricesInclVat={data.pricesInclVat}
+        companies={data.companies}
+        mainCompanyId={mainCompany.id}
+        onAdd={addAdhoc}
+      />
 
       <Dialog open={quoteChoice} onOpenChange={setQuoteChoice}>
         <DialogContent className="rounded-[22px] sm:max-w-[420px]">

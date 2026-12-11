@@ -30,6 +30,8 @@ export interface TyreSaleRef {
   products: CounterProduct[];
   customers: SaleCustomer[];
   pricesInclVat: boolean;
+  /** The shop's VAT rate — what a line typed at the till carries (a company that is not VAT-registered carries none). */
+  vatDefault: number;
   posRules: PosRules;
   /** The active issuing companies, in sort order (the order their invoices are issued in). */
   companies: SaleCompany[];
@@ -73,6 +75,7 @@ export async function getTyreSaleRef(): Promise<TyreSaleRef> {
   return {
     products: ref.products,
     pricesInclVat: ref.pricesInclVat,
+    vatDefault: ref.vatDefault,
     posRules: ref.posRules,
     customers: custs.map((c) => ({ id: c.id, name: c.name, phone: c.phone ?? null, vehicles: byCustomer.get(c.id) ?? [] })),
     companies: ((ents.data ?? []) as Row[]).map((e) => ({

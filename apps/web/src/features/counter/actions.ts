@@ -10,7 +10,7 @@ import { backOfficeTillId } from "@/lib/supabase/till";
 import * as rpc from "@/lib/supabase/rpc";
 import { computeTotals, formatMUR, rupeesToCents } from "@/lib/money";
 import { KEEP_QUOTE_TOGETHER_KEY } from "@/lib/documents/company-split";
-import { isDeterministicRejection, type SettlePhase } from "./settle";
+import { isAdhocId, isDeterministicRejection, type SettlePhase } from "./settle";
 import { fitSplitToTotal, planSplit } from "./split";
 
 const ROLES = ["owner", "manager", "cashier"] as const;
@@ -36,6 +36,17 @@ const lineSchema = z.object({
   discountKind: z.enum(["percent", "amount"]).optional(),
   discountPct: z.number().min(0).max(100).optional(),
   discountAmountCents: z.number().int().min(0).optional(),
+  // A line typed at the till instead of picked from the catalogue (productId "adhoc:…"). The
+  // description and price are the cashier's own — everything else (VAT, whether the price is
+  // gross) is the server's to decide.
+  adhoc: z.object({
+    title: z.string().trim().min(1).max(200),
+    unitCents: z.number().int().positive().max(100_000_000_000),
+    legalEntityId: z.string().uuid().nullable().optional(),
+  }).optional(),
+}).refine((l) => isAdhocId(l.productId) === (l.adhoc !== undefined), {
+  message: "A typed line carries its description and price.",
+  path: ["adhoc"],
 });
 
 const schema = z.object({
@@ -105,16 +116,18 @@ async function catalogueLines(
   sb: any,
   lines: CartLineInput[],
 ): Promise<{ ok: true; rpcLines: rpc.RpcDraftLine[]; lineCompanies: (string | null)[] } | { ok: false; error: string }> {
-  const ids = [...new Set(lines.map((l) => l.productId))];
-  const { data: prods, error: pe } = await sb
-    .from("products")
-    .select("id, name, selling_price, price_includes_vat, vat_rate, legal_entity_id")
-    .in("id", ids);
+  const ids = [...new Set(lines.filter((l) => !isAdhocId(l.productId)).map((l) => l.productId))];
+  const { data: prods, error: pe } = ids.length
+    ? await sb
+        .from("products")
+        .select("id, name, selling_price, price_includes_vat, vat_rate, legal_entity_id")
+        .in("id", ids)
+    : { data: [], error: null };
   if (pe) return { ok: false, error: pe.message };
   // A company that is not VAT-registered charges no VAT; the database forces 0 on its lines
   // (20261122000010), and the till's own arithmetic has to agree with it. One-company shops have
   // no such company, so nothing changes for them.
-  const { data: ents } = await sb.from("legal_entities").select("id, vat_registered, is_default");
+  const { data: ents } = await sb.from("legal_entities").select("id, vat_registered, is_default, is_active");
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const entRows = (ents ?? []) as any[];
   const defaultEnt = entRows.find((e) => e.is_default);
@@ -122,14 +135,46 @@ async function catalogueLines(
     const e = entityId ? entRows.find((x) => x.id === entityId) : defaultEnt;
     return e ? e.vat_registered === false : false;
   };
-  const { data: bs } = await sb.from("business_settings").select("vat_rate").limit(1).maybeSingle();
+  const { data: bs } = await sb.from("business_settings").select("vat_rate, prices_vat_exclusive").limit(1).maybeSingle();
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const vatDefault = Number((bs as any)?.vat_rate ?? 15);
+  // A typed line carries what the shop quotes by: gross when prices are VAT-inclusive, so the
+  // ledger extracts the VAT and the total lands on the figure typed (20260812000020).
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const byId = new Map((prods as any[]).map((x) => [x.id, x]));
+  const typedLineInclusive = (bs as any)?.prices_vat_exclusive === false;
+  // "Billed by" only means something when the shop has more than one company; on a one-company
+  // shop nothing is sent and the database files the line exactly as it always has.
+  const activeEnts = entRows.filter((e) => e.is_active !== false);
+  const typedCompany = (id: string | null | undefined) =>
+    id && activeEnts.length > 1 && activeEnts.some((e) => e.id === id) ? id : null;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const byId = new Map(((prods ?? []) as any[]).map((x) => [x.id, x]));
   if (ids.some((id) => !byId.has(id))) return { ok: false, error: "A product in the sale is no longer in the catalogue." };
 
   const rpcLines = lines.map((l, i): rpc.RpcDraftLine => {
+    if (l.adhoc) {
+      const company = typedCompany(l.adhoc.legalEntityId);
+      return {
+        product_id: null,
+        vehicle_id: null,
+        title: l.adhoc.title,
+        description: null,
+        description_richtext: null,
+        unit_label: null,
+        qty: l.qty,
+        unit_price: l.adhoc.unitCents / 100,
+        discount_pct: l.discountPct ?? 0,
+        discount_kind: l.discountKind ?? "percent",
+        discount_amount: (l.discountAmountCents ?? 0) / 100,
+        vat_rate: noVat(company) ? 0 : vatDefault,
+        sort_order: i,
+        price_includes_vat: typedLineInclusive,
+        // Same as the tablet: a typed counter line states no kind, so the shop's default
+        // (service) discount policy answers for it.
+        line_kind: null,
+        legal_entity_id: company,
+      };
+    }
     const prod = byId.get(l.productId);
     return {
       product_id: l.productId,
@@ -168,7 +213,11 @@ async function catalogueLines(
   }
   // Which company sells each line (a product with none is the default company's) — the till's
   // per-company arithmetic follows the same rule the database stamps lines with.
-  const lineCompanies = lines.map((l) => (byId.get(l.productId).legal_entity_id as string | null) ?? defaultEnt?.id ?? null);
+  const lineCompanies = lines.map((l, i) =>
+    l.adhoc
+      ? (rpcLines[i].legal_entity_id ?? defaultEnt?.id ?? null)
+      : ((byId.get(l.productId).legal_entity_id as string | null) ?? defaultEnt?.id ?? null),
+  );
   return { ok: true, rpcLines, lineCompanies };
 }
 

@@ -8,7 +8,7 @@ import { Search, Minus, Plus, X, Printer, FileText, MessageCircle, Mail, Downloa
 import { printDocsHref } from "@/lib/documents/print-href";
 import type { CounterProduct } from "@/lib/supabase/queries/counter";
 import type { PosRules } from "@/lib/supabase/queries/builder";
-import { shelfCents, formatMUR, computeTotals, computeLineTotals, parseMoneyInput } from "@/lib/money";
+import { shelfCents, formatMUR, computeTotals, computeLineTotals, parseMoneyInput, policyOf } from "@/lib/money";
 import { ReceiptCard } from "@/components/pdf/ReceiptCard";
 import { counterSaleAction, type CounterResult } from "./actions";
 import { setProductPriceAction } from "@/features/products/actions";
@@ -23,7 +23,9 @@ import { OwnerOverrideDialog } from "@/features/documents/OwnerOverrideDialog";
 import {
   EMPTY_BASKET,
   addProduct,
+  addAdhocLine,
   basketAllowance,
+  counterLineInput,
   discountBlockReason,
   lineDiscountLimits,
   patchLine as patchLineIn,
@@ -58,6 +60,7 @@ export function CounterSale({
   posRules,
   canPrice = false,
   pricesInclVat = false,
+  vatDefault = 15,
 }: {
   products: CounterProduct[];
   customers: { id: string; name: string }[];
@@ -68,9 +71,12 @@ export function CounterSale({
   canPrice?: boolean;
   /** The shop quotes VAT-inclusive shelf prices — show what the customer pays, as the tablet does. */
   pricesInclVat?: boolean;
+  /** The shop's VAT rate — what a line typed at the till carries. */
+  vatDefault?: number;
 }) {
   const whatsapp = useWhatsApp();
   const [emailAt, setEmailAt] = useState<number | null>(null);
+  const [adhocOpen, setAdhocOpen] = useState(false);
   const deviceShare = useDeviceWhatsAppShare(); // tyre centre: wa.me on the customer's number, no server send
   const router = useRouter();
   const [q, setQ] = useState("");
@@ -195,6 +201,20 @@ export function CounterSale({
   }, [customer, customerId, customers]);
 
   const add = (p: CounterProduct) => setBasket((b) => addProduct(b, p));
+  // A line typed at the till. Gross shops type what the customer pays; the server decides VAT
+  // and the gross flag again from the same settings, so these only keep the screen in step.
+  const addAdhoc = (name: string, priceCents: number) => {
+    setBasket((b) => addAdhocLine(b, {
+      id: crypto.randomUUID(),
+      name,
+      priceCents,
+      companyId: null,
+      vatRate: vatDefault,
+      priceIncludesVat: pricesInclVat,
+      policy: policyOf(null, "service", posRules.policyDefaults),
+    }));
+    setAdhocOpen(false);
+  };
   // Emptying the cart ends the ticket, so the sale's identity rotates with it — `generation`
   // is the basket's own signal for that, and it never moves while a settle is frozen, so a
   // replay can never go out under a key different from the one it was sent with.
@@ -228,7 +248,7 @@ export function CounterSale({
     const r = await counterSaleAction({
       customerId: customerId ?? undefined,
       customerName: customer.trim() || undefined,
-      lines: cart.map((l) => ({ productId: l.product.id, qty: l.qty, discountKind: l.discountKind, discountPct: l.discountPct, discountAmountCents: l.discountAmountCents })),
+      lines: cart.map(counterLineInput),
       orderDiscountKind: orderDiscKind,
       orderDiscountValue: orderDiscValue,
       orderDiscountReason: orderDiscReason,
@@ -482,6 +502,16 @@ export function CounterSale({
                   <span className={`text-[10.5px] font-semibold ${kind === k ? "text-white/70" : "text-faint"}`}>{kindCounts[k]}</span>
                 </button>
               ))}
+              {/* Always in reach, as on the tablet: a one-off service or product priced by hand. */}
+              <button
+                type="button"
+                disabled={frozen}
+                onClick={() => setAdhocOpen(true)}
+                title="A one-off service or product, priced by hand"
+                className="ml-auto inline-flex h-8 items-center gap-1.5 rounded-[9px] border border-dashed border-line-2 bg-card px-3 text-[12.5px] font-bold text-body hover:border-brand disabled:opacity-50"
+              >
+                <Plus size={13} /> Ad-hoc line
+              </button>
             </div>
             {/* Small screens have no rail — a compact dropdown keeps categories reachable. */}
             {categories.length > 0 && (
@@ -801,6 +831,8 @@ export function CounterSale({
         />
       )}
 
+      {adhocOpen && <AdhocLineDialog pricesInclVat={pricesInclVat} onClose={() => setAdhocOpen(false)} onAdd={addAdhoc} />}
+
       {confirmNeg && (
         <div className="fixed inset-0 z-[70] flex items-center justify-center p-4">
           <div className="absolute inset-0 bg-[rgba(15,23,32,0.5)]" onClick={() => setConfirmNeg(null)} />
@@ -828,6 +860,63 @@ export function CounterSale({
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+/** Type a one-off line: description + price (saves with product_id = null). */
+function AdhocLineDialog({
+  pricesInclVat,
+  onClose,
+  onAdd,
+}: {
+  pricesInclVat: boolean;
+  onClose: () => void;
+  onAdd: (name: string, priceCents: number) => void;
+}) {
+  const [name, setName] = useState("");
+  const [price, setPrice] = useState("");
+  const cents = parseMoneyInput(price) ?? 0;
+  const ok = name.trim().length > 0 && cents > 0;
+  const submit = () => { if (ok) onAdd(name.trim(), cents); };
+
+  return (
+    <div className="fixed inset-0 z-[70] flex items-center justify-center p-4">
+      <div className="absolute inset-0 bg-[rgba(15,23,32,0.5)]" onClick={onClose} />
+      <div className="relative max-h-[92dvh] w-full max-w-sm overflow-y-auto rounded-[16px] border border-line bg-card p-6 shadow-[0_20px_60px_-10px_rgba(15,23,32,0.5)]">
+        <div className="font-display text-[16px] font-extrabold text-ink-strong">Ad-hoc line</div>
+        <p className="mt-1.5 text-[12.5px] text-muted">A one-off service or product, priced by hand.</p>
+
+        <label className="mt-4 block text-[10.5px] font-bold uppercase tracking-[0.12em] text-faint">Description</label>
+        <input
+          autoFocus
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Enter") submit(); }}
+          placeholder="e.g. Headlight restoration"
+          maxLength={200}
+          className="mt-1.5 h-11 w-full rounded-[11px] border border-line-2 bg-sub px-3 text-[14px] font-semibold text-ink outline-none focus:border-brand"
+        />
+
+        <label className="mt-4 block text-[10.5px] font-bold uppercase tracking-[0.12em] text-faint">
+          Unit price (Rs, {pricesInclVat ? "incl." : "excl."} VAT)
+        </label>
+        <input
+          value={price}
+          onChange={(e) => setPrice(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Enter") submit(); }}
+          placeholder="0.00"
+          inputMode="decimal"
+          className="num mt-1.5 h-11 w-full rounded-[11px] border border-line-2 bg-sub px-3 text-[15px] font-bold text-ink outline-none focus:border-brand"
+        />
+
+        <div className="mt-5 flex gap-2">
+          <button onClick={onClose} className="h-11 flex-1 rounded-[12px] border border-line-2 bg-sub font-bold text-body">Cancel</button>
+          <button onClick={submit} disabled={!ok} className="grad-brand shadow-brand h-11 flex-1 rounded-[12px] font-bold text-white disabled:opacity-50">
+            Add line
+          </button>
+        </div>
+      </div>
     </div>
   );
 }

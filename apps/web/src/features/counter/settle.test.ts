@@ -4,8 +4,10 @@ import type { CounterProduct } from "@/lib/supabase/queries/counter";
 import {
   EMPTY_BASKET,
   SETTLE_LOCK_NOTICE,
+  addAdhocLine,
   addProduct,
   basketAllowance,
+  counterLineInput,
   discountBlockReason,
   isDeterministicRejection,
   lineDiscountLimits,
@@ -540,6 +542,51 @@ describe("an owner's approval belongs to the sale it was given for", () => {
     expect(setQty(frozen, "s1", 0).generation).toBe(0);
     expect(setApprovedMax(frozen, 99_999).approvedMaxCents).toBeNull();
     expect(setApprovedMax(frozen, 99_999).notice).toBe(SETTLE_LOCK_NOTICE);
+  });
+});
+
+describe("a line typed at the till", () => {
+  const typed = (over: Partial<Parameters<typeof addAdhocLine>[1]> = {}) => ({
+    id: "a1",
+    name: "  Headlight restoration ",
+    priceCents: 250_000,
+    companyId: null,
+    vatRate: 15,
+    priceIncludesVat: false,
+    policy: "none" as DiscountPolicy,
+    ...over,
+  });
+
+  it("becomes its own unstocked line with a synthetic id, never merged with another", () => {
+    const b = addAdhocLine(addAdhocLine(EMPTY_BASKET, typed()), typed({ id: "a2" }));
+    expect(b.lines.map((l) => l.product.id)).toEqual(["adhoc:a1", "adhoc:a2"]);
+    expect(b.lines[0].product).toMatchObject({ name: "Headlight restoration", priceCents: 250_000, isStocked: false });
+  });
+
+  it("is ignored when blank or unpriced, and refused while a settle is frozen", () => {
+    expect(addAdhocLine(EMPTY_BASKET, typed({ name: "  " }))).toBe(EMPTY_BASKET);
+    expect(addAdhocLine(EMPTY_BASKET, typed({ priceCents: 0 }))).toBe(EMPTY_BASKET);
+    const frozen = withSettleFailure(cartA(), issueLost);
+    const refused = addAdhocLine(frozen, typed());
+    expect(refused.lines).toEqual(frozen.lines);
+    expect(refused.notice).toBe(SETTLE_LOCK_NOTICE);
+  });
+
+  it("takes the discount rule it was given", () => {
+    const none = addAdhocLine(EMPTY_BASKET, typed()).lines[0];
+    expect(lineDiscountLimits(none).disabled).toBe(true);
+    const free = addAdhocLine(EMPTY_BASKET, typed({ policy: "free" })).lines[0];
+    expect(lineDiscountLimits(free).disabled).toBe(false);
+  });
+
+  it("sends its own description, price and company to the server — a catalogue line sends none", () => {
+    const co = "11111111-1111-4111-8111-111111111111";
+    const [line] = addAdhocLine(EMPTY_BASKET, typed({ companyId: co })).lines;
+    expect(counterLineInput(line)).toMatchObject({
+      productId: "adhoc:a1",
+      adhoc: { title: "Headlight restoration", unitCents: 250_000, legalEntityId: co },
+    });
+    expect(counterLineInput({ product: brakePad, qty: 2 })).not.toHaveProperty("adhoc");
   });
 });
 
