@@ -119,6 +119,9 @@ export default async function ReportsPage({
               </Link>
             );
           })}
+          <Link href="/reports/profit-and-loss" className="inline-flex h-9 shrink-0 items-center whitespace-nowrap rounded-full border border-line-2 bg-card px-3.5 text-[13px] font-bold text-body">
+            Profit &amp; loss
+          </Link>
         </ChipRail>
       }
       rail={
@@ -138,6 +141,9 @@ export default async function ReportsPage({
                 </Link>
               );
             })}
+            <Link href="/reports/profit-and-loss" className="rail-item relative flex h-10 items-center rounded-[9px] px-3.5 text-[14px] font-semibold text-th hover:bg-shade/[0.04]">
+              Profit &amp; loss
+            </Link>
           </div>
           <div className="rail-item mt-4 rounded-[12px] border border-[rgba(43,140,255,0.14)] bg-[rgba(43,140,255,0.06)] p-3" style={{ animationDelay: "320ms" }}>
             <div className="mb-1 text-[12px] font-bold text-link">Cash vs revenue</div>

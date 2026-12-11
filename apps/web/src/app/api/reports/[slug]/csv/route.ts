@@ -1,13 +1,18 @@
 import { getReportsData, getExtraReports, getDiscountsReport, getCollectedPayments } from "@/lib/supabase/queries/reports";
 import { getSessionContext } from "@/lib/auth/session";
+import { hasModule } from "@/lib/auth/roles";
 import { createClient } from "@/lib/supabase/server";
 import { logAudit } from "@/lib/supabase/audit";
+import { getPnlMonth } from "@/lib/supabase/queries/pnl";
+import { pnlProductRows, pnlSummaryRows } from "@/lib/pnl/csv";
 
 function cell(v: string | number): string {
   let s = String(v);
   // Neutralize spreadsheet formula injection (a cell starting with = + - @ is
   // evaluated by Excel/Sheets). Prefix with a leading apostrophe (OWASP).
-  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+  // A plain number (a loss, a credit note) is data, not a formula: leave it alone.
+  const plainNumber = typeof v === "number" || /^-?\d+(\.\d+)?$/.test(s);
+  if (!plainNumber && /^[=+\-@\t\r]/.test(s)) s = `'${s}`;
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 function toCsv(rows: (string | number)[][]): string {
@@ -19,6 +24,10 @@ export async function GET(req: Request, { params }: { params: Promise<{ slug: st
   const { slug } = await params;
   const session = await getSessionContext();
   if (!session || !["owner", "manager", "accountant"].includes(session.role)) {
+    return new Response("Unauthorized", { status: 401 });
+  }
+  // The owner can switch the Reports module off for one person: honour it for the profit figures too.
+  if ((slug === "pnl" || slug === "pnl-products") && !hasModule(session.role, session.modules, "/reports")) {
     return new Response("Unauthorized", { status: 401 });
   }
   const url = new URL(req.url);
@@ -48,6 +57,14 @@ export async function GET(req: Request, { params }: { params: Promise<{ slug: st
         rows = [["Date", "Document", "Customer", "Method", "Amount (Rs)"], ...pays.map((p) => [p.date, p.number ?? "", p.customer ?? "", p.method, rs(p.amountCents)])];
       }
       name = "payments";
+      break;
+    }
+    case "pnl":
+    case "pnl-products": {
+      // Profit & loss for one month (?m=yyyy-mm). Same people as the rest of this route.
+      const pnl = await getPnlMonth(url.searchParams.get("m") ?? undefined);
+      rows = slug === "pnl" ? pnlSummaryRows(pnl.month, pnl.result) : pnlProductRows(pnl.result);
+      name = `${slug}-${pnl.month}`;
       break;
     }
     case "vat": {
