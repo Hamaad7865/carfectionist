@@ -31,6 +31,33 @@ export interface CounterProduct extends ProductAttrs {
   warehouseQty: number; // on-hand everywhere else, summed (shown as a restock hint)
 }
 
+/** An issuing company, as the counter's "Billed by" choice needs it. */
+export interface CounterCompany {
+  id: string;
+  name: string;
+  vatRegistered: boolean;
+  isDefault: boolean;
+}
+
+/** The active issuing companies, in the order their invoices are issued. One entry = a
+ *  one-company shop, where there is nothing to choose. */
+export async function getCounterCompanies(): Promise<CounterCompany[]> {
+  const sb = await createClient();
+  const { data } = await sb
+    .from("legal_entities")
+    .select("id, legal_name, trading_name, vat_registered, is_default")
+    .eq("is_active", true)
+    .order("sort_order")
+    .order("id");
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  return ((data ?? []) as any[]).map((e) => ({
+    id: e.id,
+    name: e.trading_name || e.legal_name,
+    vatRegistered: e.vat_registered !== false,
+    isDefault: e.is_default === true,
+  }));
+}
+
 export async function getCounterRef(): Promise<{ products: CounterProduct[]; customers: { id: string; name: string }[]; vatDefault: number; pricesInclVat: boolean; posRules: PosRules }> {
   const sb = await createClient();
   const [prodData, bsRes, custData, ohData, locRes] = await Promise.all([

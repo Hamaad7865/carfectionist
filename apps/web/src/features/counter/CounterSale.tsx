@@ -6,7 +6,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Search, Minus, Plus, X, Printer, FileText, MessageCircle, Mail, Download, ArrowRight, ShoppingCart, AlertTriangle, PanelLeftClose, PanelLeftOpen, KeyRound } from "lucide-react";
 import { printDocsHref } from "@/lib/documents/print-href";
-import type { CounterProduct } from "@/lib/supabase/queries/counter";
+import type { CounterCompany, CounterProduct } from "@/lib/supabase/queries/counter";
 import type { PosRules } from "@/lib/supabase/queries/builder";
 import { shelfCents, formatMUR, computeTotals, computeLineTotals, parseMoneyInput, policyOf } from "@/lib/money";
 import { ReceiptCard } from "@/components/pdf/ReceiptCard";
@@ -61,6 +61,7 @@ export function CounterSale({
   canPrice = false,
   pricesInclVat = false,
   vatDefault = 15,
+  companies = [],
 }: {
   products: CounterProduct[];
   customers: { id: string; name: string }[];
@@ -73,7 +74,11 @@ export function CounterSale({
   pricesInclVat?: boolean;
   /** The shop's VAT rate — what a line typed at the till carries. */
   vatDefault?: number;
+  /** The active issuing companies. With more than one, a typed line asks which bills it. */
+  companies?: CounterCompany[];
 }) {
+  const severalCompanies = companies.length > 1;
+  const mainCompany = companies.find((c) => c.isDefault) ?? companies[0] ?? null;
   const whatsapp = useWhatsApp();
   const [emailAt, setEmailAt] = useState<number | null>(null);
   const [adhocOpen, setAdhocOpen] = useState(false);
@@ -203,13 +208,15 @@ export function CounterSale({
   const add = (p: CounterProduct) => setBasket((b) => addProduct(b, p));
   // A line typed at the till. Gross shops type what the customer pays; the server decides VAT
   // and the gross flag again from the same settings, so these only keep the screen in step.
-  const addAdhoc = (name: string, priceCents: number) => {
+  const addAdhoc = (name: string, priceCents: number, companyId: string | null) => {
+    // A company that isn't VAT-registered bills no VAT — the server decides the same way.
+    const co = companies.find((c) => c.id === companyId);
     setBasket((b) => addAdhocLine(b, {
       id: crypto.randomUUID(),
       name,
       priceCents,
-      companyId: null,
-      vatRate: vatDefault,
+      companyId: severalCompanies ? companyId : null,
+      vatRate: co && !co.vatRegistered ? 0 : vatDefault,
       priceIncludesVat: pricesInclVat,
       policy: policyOf(null, "service", posRules.policyDefaults),
     }));
@@ -635,7 +642,12 @@ export function CounterSale({
               <div key={l.product.id} className="flex flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-line py-2.5">
                 <div className="order-1 min-w-0 flex-1">
                   <div className="truncate text-[12.5px] font-semibold text-body">{l.product.name}</div>
-                  <div className="num text-[11px] text-faint">{formatMUR(shelfCents(l.product.priceCents, l.product.vatRate, pricesInclVat, l.product.priceIncludesVat))} each</div>
+                  <div className="num text-[11px] text-faint">
+                    {formatMUR(shelfCents(l.product.priceCents, l.product.vatRate, pricesInclVat, l.product.priceIncludesVat))} each
+                    {severalCompanies && l.product.kind === "adhoc" && (
+                      <> · {companies.find((c) => c.id === l.product.legalEntityId)?.name ?? mainCompany?.name}</>
+                    )}
+                  </div>
                 </div>
                 <div className="order-4 flex items-center gap-1.5">
                   <button disabled={frozen} onClick={() => setQty(l.product.id, l.qty - 1)} className="flex size-7 items-center justify-center rounded-md border border-line-2 bg-sub text-body disabled:opacity-50"><Minus size={13} /></button>
@@ -831,7 +843,15 @@ export function CounterSale({
         />
       )}
 
-      {adhocOpen && <AdhocLineDialog pricesInclVat={pricesInclVat} onClose={() => setAdhocOpen(false)} onAdd={addAdhoc} />}
+      {adhocOpen && (
+        <AdhocLineDialog
+          pricesInclVat={pricesInclVat}
+          companies={severalCompanies ? companies : []}
+          defaultCompanyId={mainCompany?.id ?? null}
+          onClose={() => setAdhocOpen(false)}
+          onAdd={addAdhoc}
+        />
+      )}
 
       {confirmNeg && (
         <div className="fixed inset-0 z-[70] flex items-center justify-center p-4">
@@ -867,18 +887,24 @@ export function CounterSale({
 /** Type a one-off line: description + price (saves with product_id = null). */
 function AdhocLineDialog({
   pricesInclVat,
+  companies,
+  defaultCompanyId,
   onClose,
   onAdd,
 }: {
   pricesInclVat: boolean;
+  /** Empty on a one-company shop — there is nothing to choose. */
+  companies: CounterCompany[];
+  defaultCompanyId: string | null;
   onClose: () => void;
-  onAdd: (name: string, priceCents: number) => void;
+  onAdd: (name: string, priceCents: number, companyId: string | null) => void;
 }) {
   const [name, setName] = useState("");
   const [price, setPrice] = useState("");
+  const [company, setCompany] = useState<string | null>(defaultCompanyId);
   const cents = parseMoneyInput(price) ?? 0;
   const ok = name.trim().length > 0 && cents > 0;
-  const submit = () => { if (ok) onAdd(name.trim(), cents); };
+  const submit = () => { if (ok) onAdd(name.trim(), cents, companies.length > 1 ? company : null); };
 
   return (
     <div className="fixed inset-0 z-[70] flex items-center justify-center p-4">
@@ -909,6 +935,35 @@ function AdhocLineDialog({
           inputMode="decimal"
           className="num mt-1.5 h-11 w-full rounded-[11px] border border-line-2 bg-sub px-3 text-[15px] font-bold text-ink outline-none focus:border-brand"
         />
+
+        {companies.length > 1 && (
+          <>
+            <div className="mt-4 text-[10.5px] font-bold uppercase tracking-[0.12em] text-faint">Billed by</div>
+            <div role="radiogroup" aria-label="Billed by" className="mt-1.5 flex flex-col gap-1.5">
+              {companies.map((c) => {
+                const on = c.id === company;
+                return (
+                  <button
+                    key={c.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={on}
+                    onClick={() => setCompany(c.id)}
+                    className={`flex h-11 items-center justify-between rounded-[11px] border px-3 text-left text-[13.5px] font-semibold ${on ? "border-brand bg-sub text-ink" : "border-line-2 bg-sub text-body"}`}
+                  >
+                    <span className="truncate">{c.name}</span>
+                    <span className="ml-2 flex shrink-0 items-center gap-2 text-[11px] font-bold text-faint">
+                      {c.vatRegistered ? "" : "no VAT"}
+                      <span className={`grid size-4 place-items-center rounded-full border ${on ? "border-brand" : "border-line-2"}`}>
+                        {on && <span className="size-2 rounded-full bg-brand" />}
+                      </span>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </>
+        )}
 
         <div className="mt-5 flex gap-2">
           <button onClick={onClose} className="h-11 flex-1 rounded-[12px] border border-line-2 bg-sub font-bold text-body">Cancel</button>
