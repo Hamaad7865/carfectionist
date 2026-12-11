@@ -104,6 +104,9 @@ export function SupplierInvoiceReview({
   const [purchaseOrderId, setPurchaseOrderId] = useState<string | null>(invoice.purchaseOrderId);
   const [priceOverrides, setPriceOverrides] = useState<Record<string, PriceOverride>>({});
   const [stockOn, setStockOn] = useState(false);
+  // a shop with several companies says which one this bill is for (it decides who can claim the input VAT)
+  const [companyId, setCompanyId] = useState<string>(invoice.legalEntityId ?? invoice.companies.find((c) => c.isDefault)?.id ?? "");
+  const companyActive = invoice.companies.length > 1 && invoice.companyColumnReady;
   const [stockLocation, setStockLocation] = useState("");
   const [openLine, setOpenLine] = useState<string | null>(null);
   const [figuresChecked, setFiguresChecked] = useState(false);
@@ -295,6 +298,7 @@ export function SupplierInvoiceReview({
       currency: "MUR",
       // only sent when it matters: a bill with no order keeps saving even before the database update
       ...(purchaseOrderId || invoice.purchaseOrderId ? { purchaseOrderId } : {}),
+      ...(companyActive && companyId ? { legalEntityId: companyId } : {}),
       pricesIncludeVat,
       subtotalCents,
       vatCents,
@@ -625,6 +629,13 @@ export function SupplierInvoiceReview({
               <Field label="Total (Rs)">
                 <input className={cn(inputCls, "!h-11 num text-right font-semibold")} inputMode="decimal" value={total} onChange={(e) => setTotal(e.target.value)} />
               </Field>
+              {companyActive && (
+                <Field label="Billed to (company)" hint="Input VAT is reported for this company.">
+                  <select className={cn(inputCls, "!h-11")} value={companyId} onChange={(e) => setCompanyId(e.target.value)}>
+                    {invoice.companies.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                  </select>
+                </Field>
+              )}
               <div>
                 <span className="mb-1.5 block text-[11px] font-bold uppercase tracking-wide text-faint">Prices on this {noun} are</span>
                 <div role="radiogroup" aria-label="Price basis" className="flex h-11 gap-1 rounded-xl bg-sub p-[3px]">

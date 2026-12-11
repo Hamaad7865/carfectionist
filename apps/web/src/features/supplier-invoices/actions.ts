@@ -21,7 +21,9 @@ import {
   type FiguresState,
 } from "@/lib/invoice-reader/review-math";
 import { rupeesToCents } from "@/lib/money";
+import { logAudit } from "@/lib/supabase/audit";
 import { applyPriceChanges } from "@/lib/pricing/apply";
+import { ExpenseAlreadyExists, confirmCreditNote, type CreditNotePorts } from "@/lib/supplier-bills/credit-note-confirm";
 import { receiveBillStock, returnBillStock } from "./stock";
 import {
   matchProduct,
@@ -376,12 +378,13 @@ async function saveDraft(input: SupplierInvoiceDraftInput, tenantId: string) {
   const sb = await createClient();
   const { data: invoice, error: invoiceError } = await sb
     .from("supplier_invoices")
-    .select("id, status")
+    .select("id, status, document_type")
     .eq("id", input.invoiceId)
     .eq("tenant_id", tenantId)
     .maybeSingle();
   if (invoiceError) throw new Error(invoiceError.message);
   if (!invoice || invoice.status !== "needs_review") throw new Error("This invoice is no longer editable.");
+  const isCreditNote = billKindOf(invoice.document_type) === "credit_note";
 
   const [supplierResult, linesResult, productsResult] = await Promise.all([
     sb.from("suppliers").select("id").eq("id", input.supplierId).eq("tenant_id", tenantId).maybeSingle(),
@@ -423,7 +426,8 @@ async function saveDraft(input: SupplierInvoiceDraftInput, tenantId: string) {
         previous_cost: line.productId ? productMap.get(line.productId) ?? null : null,
         match_method: line.productId ? "manual" : "none",
         match_confidence: line.productId ? 1 : null,
-        apply_cost: line.applyCost,
+        // a credit note never changes a catalogue cost
+        apply_cost: isCreditNote ? false : line.applyCost,
       })
       .eq("id", line.id)
       .eq("invoice_id", input.invoiceId)
@@ -458,6 +462,16 @@ async function saveDraft(input: SupplierInvoiceDraftInput, tenantId: string) {
     if (poError) throw new Error(poError.message);
   }
 
+  if (input.legalEntityId !== undefined) {
+    // its own update, like the purchase order: the column arrives with migration 20261211000040
+    const { error: companyError } = await sb
+      .from("supplier_invoices")
+      .update({ legal_entity_id: input.legalEntityId })
+      .eq("id", input.invoiceId)
+      .eq("tenant_id", tenantId);
+    if (companyError) throw new Error(companyError.message);
+  }
+
   const { error } = await sb
     .from("supplier_invoices")
     .update({
@@ -489,6 +503,100 @@ export async function saveSupplierInvoiceDraftAction(
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : "Could not save the review." };
   }
+}
+
+/** The database side of the credit-note flow: each port is one small read or write. */
+function creditNotePorts(sb: Awaited<ReturnType<typeof createClient>>, ctx: { tenantId: string }, actorId: string | null): CreditNotePorts {
+  return {
+    async billStatus(billId) {
+      const { data, error } = await sb.from("supplier_invoices").select("status").eq("id", billId).eq("tenant_id", ctx.tenantId).maybeSingle();
+      if (error) throw new Error(error.message);
+      return (data?.status as string | undefined) ?? null;
+    },
+    async findExpense(billId) {
+      const { data, error } = await sb.from("expenses").select("id").eq("supplier_invoice_id", billId).eq("tenant_id", ctx.tenantId).maybeSingle();
+      if (error) throw new Error(error.message);
+      return (data?.id as string | undefined) ?? null;
+    },
+    async insertExpense(expense) {
+      const { data, error } = await sb
+        .from("expenses")
+        .insert({
+          tenant_id: ctx.tenantId,
+          category: "Supplies",
+          description: expense.description,
+          amount: expense.amountCents / 100,
+          vat_amount: expense.vatCents / 100,
+          status: "due",
+          expense_date: expense.date,
+          supplier_id: expense.supplierId,
+          receipt_path: expense.receiptPath,
+          created_by: actorId,
+          supplier_invoice_id: expense.billId,
+        })
+        .select("id")
+        .single();
+      if (error?.code === "23505") throw new ExpenseAlreadyExists(); // the database allows one expense per bill
+      if (error || !data) throw new Error(error?.message ?? "The expense was not saved.");
+      return data.id as string;
+    },
+    async markConfirmed(billId, expenseId) {
+      const { data, error } = await sb
+        .from("supplier_invoices")
+        .update({ status: "confirmed", expense_id: expenseId, confirmed_by: actorId, confirmed_at: new Date().toISOString() })
+        .eq("id", billId)
+        .eq("tenant_id", ctx.tenantId)
+        .eq("status", "needs_review")
+        .select("id");
+      if (error) throw new Error(error.message);
+      return (data ?? []).length > 0;
+    },
+  };
+}
+
+/** Confirm a credit note (after its draft was saved) and return the same shape the confirm function returns. */
+async function confirmCreditNoteInDb(
+  sb: Awaited<ReturnType<typeof createClient>>,
+  ctx: { tenantId: string; userId: string },
+  invoiceId: string,
+): Promise<{ id: string; expense_id: string; document_type: string }> {
+  const { data: actor } = await sb.from("app_users").select("id").eq("auth_user_id", ctx.userId).maybeSingle();
+  const actorId = (actor?.id as string | undefined) ?? null;
+  const { data: bill, error } = await sb
+    .from("supplier_invoices")
+    .select("supplier_id, invoice_number, invoice_date, subtotal, vat_amount, file_paths")
+    .eq("id", invoiceId)
+    .eq("tenant_id", ctx.tenantId)
+    .maybeSingle();
+  if (error || !bill) throw new Error(error?.message ?? "Supplier invoice not found.");
+  if (!bill.supplier_id || !bill.invoice_number || !bill.invoice_date || bill.subtotal == null || bill.vat_amount == null) {
+    throw new Error("Fill in the supplier, number, date, subtotal and VAT before confirming.");
+  }
+  const ports = creditNotePorts(sb, ctx, actorId);
+  const outcome = await confirmCreditNote(ports, {
+    id: invoiceId,
+    supplierId: bill.supplier_id as string,
+    invoiceNumber: bill.invoice_number as string,
+    invoiceDate: bill.invoice_date as string,
+    subtotalCents: rupeesToCents(Number(bill.subtotal)),
+    vatCents: rupeesToCents(Number(bill.vat_amount)),
+    receiptPath: Array.isArray(bill.file_paths) ? ((bill.file_paths as string[])[0] ?? null) : null,
+  });
+  if (outcome.kind === "failed") throw new Error(outcome.message);
+  const expenseId = outcome.kind === "confirmed" ? outcome.expenseId : await ports.findExpense(invoiceId);
+  if (!expenseId) throw new Error("The credit note is confirmed but its expense could not be found.");
+  if (outcome.kind === "confirmed") {
+    await logAudit(sb, {
+      tenantId: ctx.tenantId,
+      actorId,
+      eventType: "supplier_invoice.confirmed",
+      refType: "supplier_invoice",
+      refId: invoiceId,
+      payload: { kind: "credit_note", expense_id: expenseId, total_cents: -(rupeesToCents(Number(bill.subtotal)) + rupeesToCents(Number(bill.vat_amount))), resumed: outcome.resumed },
+      deviceId: "back-office",
+    });
+  }
+  return { id: invoiceId, expense_id: expenseId, document_type: "credit_note" };
 }
 
 export async function confirmSupplierInvoiceAction(
@@ -532,21 +640,31 @@ export async function confirmSupplierInvoiceAction(
       };
     }
     const sb = await saveDraft(parsed.data, ctx.tenantId);
-    const row = await confirmSupplierInvoice(
-      sb,
-      parsed.data.invoiceId,
-      parsed.data.supplierId,
-      parsed.data.lines.map((line) => ({
-        line_id: line.id,
-        product_id: line.productId,
-        apply_cost: line.applyCost,
-      })),
-    );
+    // An ordinary invoice goes through the existing, trusted confirm function (unchanged). A credit note is
+    // confirmed by the TypeScript flow in lib/supplier-bills/credit-note-confirm.ts.
+    const row =
+      billKindOf(current?.document_type) === "credit_note"
+        ? await confirmCreditNoteInDb(sb, ctx, parsed.data.invoiceId)
+        : await confirmSupplierInvoice(
+            sb,
+            parsed.data.invoiceId,
+            parsed.data.supplierId,
+            parsed.data.lines.map((line) => ({
+              line_id: line.id,
+              product_id: line.productId,
+              apply_cost: line.applyCost,
+            })),
+          );
     // The bill is recorded. What follows (new selling prices, stock in/out) is reported one by one and can
     // never undo or block the bill.
     const notes: { ok: boolean; message: string }[] = [];
     const { data: actor } = await sb.from("app_users").select("id").eq("auth_user_id", ctx.userId).maybeSingle();
     const actorId = (actor?.id as string | undefined) ?? null;
+    if (parsed.data.legalEntityId) {
+      // the expense this bill just created carries the same company, so input VAT can be reported per company
+      const { error: tagError } = await sb.from("expenses").update({ legal_entity_id: parsed.data.legalEntityId }).eq("id", row.expense_id).eq("tenant_id", ctx.tenantId);
+      if (tagError) notes.push({ ok: false, message: `The bill is recorded, but its company tag was not saved on the expense: ${tagError.message}` });
+    }
     if (parsed.data.priceChanges?.length) {
       try {
         const res = await applyPriceChanges(sb, {

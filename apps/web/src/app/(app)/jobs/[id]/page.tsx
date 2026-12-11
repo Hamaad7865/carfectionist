@@ -6,11 +6,18 @@ import { JobCard } from "@/features/jobs/JobCard";
 import { SupersededBillNotice } from "@/features/documents/SupersededBillNotice";
 import { UndoHandoverButton } from "@/features/documents/HandOverButton";
 import { formatMUR } from "@/lib/money";
+import { getSessionContext } from "@/lib/auth/session";
+import { hasModule } from "@/lib/auth/roles";
+import { getJobMargin } from "@/lib/supabase/queries/job-margin";
+import { JobMarginCard } from "@/features/jobs/JobMarginCard";
 
 export default async function JobDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const [data, flow] = await Promise.all([getJob(id), getDealFlow({ jobId: id })]);
   if (!data) notFound();
+  // Costs are for the people who see Accounting; a failed read must never take the job page down.
+  const session = await getSessionContext();
+  const margin = session && ["owner", "manager", "accountant"].includes(session.role) && hasModule(session.role, session.modules, "/reports") ? await getJobMargin(id).catch(() => null) : null;
   // A delivered job still showing a balance went out ON ACCOUNT (a paid delivery
   // leaves nothing owed) — the handover area lives inside JobCard, which only
   // renders it pre-delivery, so the undo control sits here, directly under it.
@@ -35,6 +42,7 @@ export default async function JobDetailPage({ params }: { params: Promise<{ id: 
         </div>
       )}
       <JobCard job={data.job} refData={data.ref} />
+      {margin && <JobMarginCard margin={margin} />}
       {onAccountBills.length > 0 && (
         <div className="mx-auto max-w-3xl p-4 pt-0 sm:p-6 sm:pt-0">
           <div className="flex flex-col items-start gap-2 rounded-[15px] border border-line bg-card p-4">

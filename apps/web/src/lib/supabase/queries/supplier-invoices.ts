@@ -259,6 +259,12 @@ export interface SupplierInvoiceDetail {
   products: ProductMatchOption[];
   targetMarginPct: number;
   locations: StockLocationOption[];
+  /** Companies the bill can be billed to (only offered when the shop has more than one). */
+  companies: { id: string; name: string; isDefault: boolean }[];
+  /** The company this bill is tagged to; null before the tag column exists or when none. */
+  legalEntityId: string | null;
+  /** False until migration 20261211000040 has run: the company choice is hidden then. */
+  companyColumnReady: boolean;
   /** Stock already moved for this bill: "in" received, "out" taken out (credit note). null = not yet. */
   stockMoved: "in" | "out" | null;
 }
@@ -341,6 +347,8 @@ export async function getSupplierInvoiceDetail(id: string): Promise<SupplierInvo
 
   // its own read: the column only exists once migration 20261211000020 has run
   const poRead = await sb.from("supplier_invoices").select("purchase_order_id").eq("id", id).maybeSingle();
+  const companyRead = await sb.from("supplier_invoices").select("legal_entity_id").eq("id", id).maybeSingle();
+  const companiesRead = await sb.from("legal_entities").select("id, legal_name, trading_name, is_default").eq("is_active", true).order("sort_order");
   const purchaseOrderId = poRead.error ? null : ((poRead.data as { purchase_order_id: string | null } | null)?.purchase_order_id ?? null);
 
   const parsedExtraction = invoiceExtractionSchema.safeParse(invoice.raw_extraction);
@@ -408,6 +416,9 @@ export async function getSupplierInvoiceDetail(id: string): Promise<SupplierInvo
     })),
     products,
     targetMarginPct: Number(settingsResult.data?.supplier_invoice_target_margin_pct ?? 30),
+    companies: ((companiesRead.data ?? []) as any[]).map((c: any) => ({ id: c.id, name: c.trading_name || c.legal_name, isDefault: c.is_default === true })), // eslint-disable-line @typescript-eslint/no-explicit-any
+    legalEntityId: companyRead.error ? null : ((companyRead.data as { legal_entity_id: string | null } | null)?.legal_entity_id ?? null),
+    companyColumnReady: !companyRead.error,
     locations: ((locationsResult.data ?? []) as any[]).map((l: any): StockLocationOption => ({ id: l.id, name: l.name, isDefault: l.is_default === true })), // eslint-disable-line @typescript-eslint/no-explicit-any
     stockMoved: (stockEvents[0].data ?? []).length > 0 ? "in" : (stockEvents[1].data ?? []).length > 0 ? "out" : null,
   };

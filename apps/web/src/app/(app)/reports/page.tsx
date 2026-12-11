@@ -119,6 +119,9 @@ export default async function ReportsPage({
               </Link>
             );
           })}
+          <Link href="/reports/purchases" className="inline-flex h-9 shrink-0 items-center whitespace-nowrap rounded-full border border-line-2 bg-card px-3.5 text-[13px] font-bold text-body">
+            Purchases
+          </Link>
           <Link href="/reports/profit-and-loss" className="inline-flex h-9 shrink-0 items-center whitespace-nowrap rounded-full border border-line-2 bg-card px-3.5 text-[13px] font-bold text-body">
             Profit &amp; loss
           </Link>
@@ -141,6 +144,9 @@ export default async function ReportsPage({
                 </Link>
               );
             })}
+            <Link href="/reports/purchases" className="rail-item relative flex h-10 items-center rounded-[9px] px-3.5 text-[14px] font-semibold text-th hover:bg-shade/[0.04]">
+              Purchases &amp; input VAT
+            </Link>
             <Link href="/reports/profit-and-loss" className="rail-item relative flex h-10 items-center rounded-[9px] px-3.5 text-[14px] font-semibold text-th hover:bg-shade/[0.04]">
               Profit &amp; loss
             </Link>

@@ -5,6 +5,7 @@ import { createClient } from "@/lib/supabase/server";
 import { logAudit } from "@/lib/supabase/audit";
 import { getPnlMonth } from "@/lib/supabase/queries/pnl";
 import { getSupplierStatement } from "@/lib/supabase/queries/bills";
+import { getPurchasesMonth } from "@/lib/supabase/queries/purchases-report";
 import { pnlProductRows, pnlSummaryRows } from "@/lib/pnl/csv";
 
 function cell(v: string | number): string {
@@ -58,6 +59,30 @@ export async function GET(req: Request, { params }: { params: Promise<{ slug: st
         rows = [["Date", "Document", "Customer", "Method", "Amount (Rs)"], ...pays.map((p) => [p.date, p.number ?? "", p.customer ?? "", p.method, rs(p.amountCents)])];
       }
       name = "payments";
+      break;
+    }
+    case "purchases":
+    case "purchases-vat": {
+      if (!hasModule(session.role, session.modules, "/purchases")) return new Response("Unauthorized", { status: 401 });
+      const pm = await getPurchasesMonth(url.searchParams.get("m") ?? undefined);
+      const r = pm.report;
+      rows =
+        slug === "purchases"
+          ? [
+              ["Purchases", pm.month],
+              ["By supplier", "Bills", "Ex-VAT (Rs)", "VAT (Rs)", "Total (Rs)"],
+              ...r.bySupplier.map((x) => [x.label, x.bills, rs(x.netCents), rs(x.vatCents), rs(x.grossCents)]),
+              ["Total", r.bills, rs(r.netCents), rs(r.vatCents), rs(r.grossCents)],
+              [],
+              ["By product category (confirmed supplier bill lines)", "Lines", "Ex-VAT (Rs)"],
+              ...r.byCategory.map((x) => [x.label, x.bills, rs(x.netCents)]),
+            ]
+          : [
+              ["Input VAT by company", pm.month],
+              ["Company", "VAT registered", "Bills", "Ex-VAT (Rs)", "Input VAT paid (Rs)", "Input VAT claimable (Rs)"],
+              ...r.byCompany.map((x) => [x.name, x.vatRegistered ? "Yes" : "No", x.bills, rs(x.netCents), rs(x.vatCents), rs(x.claimableCents)]),
+            ];
+      name = `${slug}-${pm.month}`;
       break;
     }
     case "supplier-statement": {

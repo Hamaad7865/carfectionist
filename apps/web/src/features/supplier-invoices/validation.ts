@@ -34,6 +34,8 @@ export const supplierInvoiceDraftSchema = z
     currency: z.literal("MUR"),
     /** The purchase order this bill was matched to. undefined = leave as is; null = clear it. */
     purchaseOrderId: z.string().uuid().nullable().optional(),
+    /** The company billed (a shop with several companies). undefined = leave as is; null = clear it. */
+    legalEntityId: z.string().uuid().nullable().optional(),
     pricesIncludeVat: z.boolean(),
     subtotalCents: z.number().int().nonnegative().max(99_999_999_999),
     vatCents: z.number().int().nonnegative().max(99_999_999_999),

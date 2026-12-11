@@ -110,6 +110,9 @@ export function BillsDesk({ aged, today }: { aged: AgedPayables; today: string }
                       <FileText size={14} aria-hidden /> Statement
                     </Link>
                   )}
+                  {s.supplierId && (
+                    <Link href={`/purchases/suppliers/${s.supplierId}`} className={btn("quiet", "md", "!h-10")}>Profile</Link>
+                  )}
                 </div>
                 {isOpen && (
                   <div id={`bills-${key}`} className="border-t border-line bg-sub">
