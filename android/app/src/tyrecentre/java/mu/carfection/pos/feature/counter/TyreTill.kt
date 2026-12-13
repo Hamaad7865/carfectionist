@@ -816,6 +816,10 @@ internal fun TyreCustomLineDialog(s: CounterUiState, vm: CounterViewModel) {
     val cents = parseMoneyToCents(price)
     val ok = name.isNotBlank() && cents != null && cents > 0
     var companyId by remember { mutableStateOf(mu.carfection.pos.feature.quote.typedLineStartCompany(s.companies)) }
+    // Which side of VAT the typed price is on; starts on the shop's convention, and the choice only
+    // exists for a company that charges VAT (the service company has none).
+    var priceInclVat by remember { mutableStateOf(s.pricesInclVat) }
+    val vatApplies = mu.carfection.pos.feature.quote.typedLineChargesVat(s.companies, companyId)
     Dialog(onDismissRequest = vm::closeAdhoc) {
         Column(
             Modifier.widthIn(max = 460.dp).fillMaxWidth(0.94f).background(CardBg, RoundedCornerShape(20.dp)).padding(24.dp),
@@ -825,8 +829,9 @@ internal fun TyreCustomLineDialog(s: CounterUiState, vm: CounterViewModel) {
             Text("A one-off service or product, priced by hand.", color = TextSecondary, fontFamily = Barlow, fontSize = 14.sp)
             SectionLabel("DESCRIPTION")
             FilledInput(value = name, onValueChange = { name = it }, placeholder = "e.g. Rim straightening", modifier = Modifier.fillMaxWidth(), radius = 12.dp, bg = Inset)
-            SectionLabel(if (s.pricesInclVat) "PRICE (Rs, INCL. VAT)" else "PRICE (Rs, EXCL. VAT)")
+            SectionLabel(if (if (vatApplies) priceInclVat else s.pricesInclVat) "PRICE (Rs, INCL. VAT)" else "PRICE (Rs, EXCL. VAT)")
             FilledInput(value = price, onValueChange = { p -> price = p.filter { it.isDigit() || it == '.' } }, placeholder = "0.00", modifier = Modifier.fillMaxWidth(), radius = 12.dp, bg = Inset)
+            if (vatApplies) mu.carfection.pos.ui.PriceIncludesVatChoice(priceInclVat, onChange = { priceInclVat = it })
             mu.carfection.pos.ui.CompanyPicker(s.companies, companyId, onSelect = { companyId = it })
             Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                 Box(
@@ -835,7 +840,7 @@ internal fun TyreCustomLineDialog(s: CounterUiState, vm: CounterViewModel) {
                 ) { Text("Cancel", color = TextSecondary, fontFamily = Barlow, fontWeight = FontWeight.SemiBold, fontSize = 15.sp) }
                 Box(
                     Modifier.weight(1.4f).height(54.dp).background(if (ok) Accent else InsetAlt, RoundedCornerShape(14.dp))
-                        .clickable(enabled = ok) { vm.addAdhoc(name, cents ?: 0, companyId) },
+                        .clickable(enabled = ok) { vm.addAdhoc(name, cents ?: 0, companyId, if (vatApplies) priceInclVat else null) },
                     contentAlignment = Alignment.Center,
                 ) { Text("Add line", color = if (ok) AccentInk else TextMuted, fontFamily = Barlow, fontWeight = FontWeight.Bold, fontSize = 16.sp) }
             }

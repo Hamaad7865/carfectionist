@@ -644,6 +644,10 @@ private fun AdhocDialog(vm: CounterViewModel, inclVat: Boolean, companies: List<
     var price by remember { mutableStateOf("") }
     // "Billed by", on a shop with several companies only (draws nothing on one).
     var companyId by remember { mutableStateOf(mu.carfection.pos.feature.quote.typedLineStartCompany(companies)) }
+    // Which side of VAT the typed price is on; starts on the shop's convention, and the choice only
+    // exists for a company that charges VAT.
+    var priceInclVat by remember { mutableStateOf(inclVat) }
+    val vatApplies = mu.carfection.pos.feature.quote.typedLineChargesVat(companies, companyId)
     val cents = parseMoneyToCents(price)
     val ok = name.isNotBlank() && cents != null && cents > 0
     Dialog(onDismissRequest = vm::closeAdhoc) {
@@ -655,8 +659,10 @@ private fun AdhocDialog(vm: CounterViewModel, inclVat: Boolean, companies: List<
             Text("A one-off service or product, priced by hand.", fontFamily = Barlow, fontWeight = FontWeight.Medium, fontSize = 12.5.sp, color = TextSecondary)
             Text("DESCRIPTION", color = TextMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
             FilledInput(value = name, onValueChange = { name = it }, placeholder = "e.g. Headlight restoration", modifier = Modifier.fillMaxWidth(), bg = Inset)
-            Text(if (inclVat) "UNIT PRICE (Rs, incl. VAT)" else "UNIT PRICE (Rs, excl. VAT)", color = TextMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
+            val inclusive = if (vatApplies) priceInclVat else inclVat
+            Text(if (inclusive) "UNIT PRICE (Rs, incl. VAT)" else "UNIT PRICE (Rs, excl. VAT)", color = TextMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
             FilledInput(value = price, onValueChange = { p -> price = p.filter { it.isDigit() || it == '.' } }, placeholder = "0.00", modifier = Modifier.fillMaxWidth(), bg = Inset)
+            if (vatApplies) mu.carfection.pos.ui.PriceIncludesVatChoice(priceInclVat, onChange = { priceInclVat = it })
             mu.carfection.pos.ui.CompanyPicker(companies, companyId, onSelect = { companyId = it })
             Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                 Box(
@@ -664,7 +670,7 @@ private fun AdhocDialog(vm: CounterViewModel, inclVat: Boolean, companies: List<
                     contentAlignment = Alignment.Center,
                 ) { Text("Cancel", fontFamily = Barlow, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = TextSecondary) }
                 Box(
-                    Modifier.weight(1.4f).height(52.dp).background(if (ok) Accent else InsetAlt, RoundedCornerShape(13.dp)).clickable(enabled = ok) { vm.addAdhoc(name, cents ?: 0, companyId) },
+                    Modifier.weight(1.4f).height(52.dp).background(if (ok) Accent else InsetAlt, RoundedCornerShape(13.dp)).clickable(enabled = ok) { vm.addAdhoc(name, cents ?: 0, companyId, if (vatApplies) priceInclVat else null) },
                     contentAlignment = Alignment.Center,
                 ) { Text("Add line", fontFamily = Barlow, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = if (ok) AccentInk else TextMuted) }
             }

@@ -38,6 +38,7 @@ import {
   type Basket,
   type CartLine,
   type DiscountKind,
+  typedLineIncludesVat,
 } from "@/features/counter/settle";
 import { checkoutBillIdAction, getCarHistoryAction, type CarVisit } from "../sale-actions";
 import { NO_DISCOUNT, billsBlockReason, billsOf, companyDiscountsPayload, grandTotalCents, type CompanyDiscount } from "./bills";
@@ -208,7 +209,7 @@ export function NewSale({ data, canPrice, shopLabel }: { data: TyreSaleRef; canP
   const patchLine = (id: string, patch: Partial<CartLine>) => setBasket((b) => patchLineIn(b, id, patch));
   // A line typed at the till. The server decides VAT and the gross flag again from the same
   // settings; this only keeps the screen's figures on them.
-  const addAdhoc = ({ name, priceCents, companyId }: { name: string; priceCents: number; companyId: string | null }) => {
+  const addAdhoc = ({ name, priceCents, companyId, priceIncludesVat }: { name: string; priceCents: number; companyId: string | null; priceIncludesVat: boolean }) => {
     const co = data.companies.find((c) => c.id === companyId) ?? mainCompany;
     setBasket((b) => addAdhocLine(b, {
       id: crypto.randomUUID(),
@@ -216,7 +217,7 @@ export function NewSale({ data, canPrice, shopLabel }: { data: TyreSaleRef; canP
       priceCents,
       companyId,
       vatRate: co.vatRegistered ? data.vatDefault : 0,
-      priceIncludesVat: data.pricesInclVat,
+      priceIncludesVat: typedLineIncludesVat(priceIncludesVat, co.vatRegistered, data.pricesInclVat),
       policy: policyOf(null, "service", data.posRules.policyDefaults),
     }));
   };
@@ -689,6 +690,7 @@ export function NewSale({ data, canPrice, shopLabel }: { data: TyreSaleRef; canP
         open={adhocOpen}
         onOpenChange={setAdhocOpen}
         pricesInclVat={data.pricesInclVat}
+        vatDefault={data.vatDefault}
         companies={data.companies}
         mainCompanyId={mainCompany.id}
         onAdd={addAdhoc}

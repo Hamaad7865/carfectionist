@@ -1023,7 +1023,7 @@ class CounterViewModel @Inject constructor(
     /** A hand-typed line, billed by [companyId] ("Billed by") on a shop with several — null
      *  leaves it where it always went (the draft's company, else the main one). A line at a
      *  company that is not VAT-registered carries no VAT, as the database stamps it. */
-    fun addAdhoc(name: String, priceCents: Long, companyId: String? = null) {
+    fun addAdhoc(name: String, priceCents: Long, companyId: String? = null, priceIncludesVat: Boolean? = null) {
         if (name.isBlank() || priceCents <= 0) { closeAdhoc(); return }
         viewModelScope.launch {
             val companies = local.value.companies
@@ -1034,7 +1034,12 @@ class CounterViewModel @Inject constructor(
             // re-grossed a cent off (→ 1000.01, reported from the shop floor); now the line
             // carries the typed gross with price_includes_vat and the ledger EXTRACTS the
             // VAT, so the total lands on the typed number (20260812000020).
-            val inclusive = catalog.pricesInclVat()
+            //
+            // The cashier can now say which side of VAT the typed price is on (the dialog's "Price
+            // includes VAT" choice). It wins wherever VAT applies; a company that charges none has
+            // nothing to include, and a caller that sends no choice keeps the shop's own convention.
+            // Same rule as the web till (typedLineIncludesVat in features/counter/settle.ts).
+            val inclusive = if (vat > 0.0 && priceIncludesVat != null) priceIncludesVat else catalog.pricesInclVat()
             val p = ProductEntity(
                 id = CartLine.ADHOC_PREFIX + UUID.randomUUID(),
                 name = name.trim(), kind = "adhoc", sellingPriceCents = priceCents,

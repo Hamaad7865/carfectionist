@@ -102,7 +102,7 @@ function LineRow({
           {discounted && <span className="ml-1.5 text-[11px] font-semibold text-tc-warning">disc.</span>}
         </span>
         <span className="font-mono text-[13px] font-semibold tabular-nums text-tc-ink">
-          {formatAmount(pricesInclVat ? lt.exclCents + lt.vatCents : lt.exclCents)}
+          {formatAmount(pricesInclVat || p.priceIncludesVat ? lt.exclCents + lt.vatCents : lt.exclCents)}
         </span>
       </button>
       {open && (

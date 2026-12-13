@@ -65,6 +65,14 @@ fun typedLineStartCompany(companies: List<CompanyDto>, draftCompanyId: String? =
 fun typedLineVat(companies: List<CompanyDto>, companyId: String?, vatDefault: Double): Double =
     if (companies.firstOrNull { it.id == companyId }?.vatRegistered == false) 0.0 else vatDefault
 
+/** Whether a typed line billed by [companyId] carries VAT at all: the company named, else the main
+ *  one (where an unnamed line goes), and true when the shop has no company rows to say otherwise.
+ *  A no-VAT company has nothing for a price to "include", so the tablet hides that choice for it. */
+fun typedLineChargesVat(companies: List<CompanyDto>, companyId: String?): Boolean {
+    val c = companies.firstOrNull { it.id == companyId } ?: companies.firstOrNull { it.isDefault }
+    return c?.vatRegistered != false
+}
+
 /** One company's own discount on its quote: percent 0..100, or cents off the VAT-inclusive total. */
 data class CompanyDiscount(val kind: String, val value: Double)
 

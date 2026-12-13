@@ -5,6 +5,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Segmented } from "@/components/tyrecentre/primitives";
 import { TC_MICRO } from "@/components/tyrecentre/tc";
 import { parseMoneyInput } from "@/lib/money";
+import { adhocVatPreview, typedLineIncludesVat } from "@/features/counter/settle";
 import type { SaleCompany } from "@/lib/supabase/queries/tyrecentre-sale";
 
 const FIELD = "mt-1.5 h-11 w-full rounded-[12px] bg-tc-sub px-3.5 text-[14px] text-tc-ink outline-none placeholder:text-tc-faint focus:ring-2 focus:ring-tc-primary";
@@ -15,6 +16,7 @@ export function AdhocDialog({
   open,
   onOpenChange,
   pricesInclVat,
+  vatDefault,
   companies,
   mainCompanyId,
   onAdd,
@@ -22,28 +24,35 @@ export function AdhocDialog({
   open: boolean;
   onOpenChange: (o: boolean) => void;
   pricesInclVat: boolean;
+  vatDefault: number;
   /** Offered only when there is more than one — a one-company shop has nothing to choose. */
   companies: SaleCompany[];
   mainCompanyId: string;
-  onAdd: (line: { name: string; priceCents: number; companyId: string | null }) => void;
+  onAdd: (line: { name: string; priceCents: number; companyId: string | null; priceIncludesVat: boolean }) => void;
 }) {
   const several = companies.length > 1;
   const [name, setName] = useState("");
   const [price, setPrice] = useState("");
   const [company, setCompany] = useState<string | null>(null);
+  // Which side of VAT the typed price is on — starts on the shop's convention, and only means
+  // something for a company that charges VAT (a no-VAT company never shows the choice).
+  const [inclVat, setInclVat] = useState(pricesInclVat);
   const billedBy = company ?? mainCompanyId;
   const cents = parseMoneyInput(price) ?? 0;
   const ok = name.trim().length > 0 && cents > 0;
+  const vatApplies = companies.find((c) => c.id === billedBy)?.vatRegistered ?? true;
+  const priceIncl = typedLineIncludesVat(inclVat, vatApplies, pricesInclVat);
 
   const close = () => {
     onOpenChange(false);
     setName("");
     setPrice("");
     setCompany(null);
+    setInclVat(pricesInclVat);
   };
   const submit = () => {
     if (!ok) return;
-    onAdd({ name: name.trim(), priceCents: cents, companyId: several ? billedBy : null });
+    onAdd({ name: name.trim(), priceCents: cents, companyId: several ? billedBy : null, priceIncludesVat: priceIncl });
     close();
   };
 
@@ -68,7 +77,7 @@ export function AdhocDialog({
             />
           </label>
           <label className="block">
-            <span className={TC_MICRO}>Unit price (Rs, {pricesInclVat ? "incl." : "excl."} VAT)</span>
+            <span className={TC_MICRO}>Unit price (Rs, {priceIncl ? "incl." : "excl."} VAT)</span>
             <input
               value={price}
               onChange={(e) => setPrice(e.target.value)}
@@ -78,6 +87,21 @@ export function AdhocDialog({
               className={`${FIELD} font-mono font-semibold`}
             />
           </label>
+          {vatApplies && (
+            <div>
+              <Segmented
+                label="Price includes VAT"
+                tone="sub"
+                value={inclVat ? "incl" : "excl"}
+                onChange={(v) => setInclVat(v === "incl")}
+                options={[
+                  { value: "excl", label: "Excludes VAT" },
+                  { value: "incl", label: "Includes VAT" },
+                ]}
+              />
+              {cents > 0 && <p className="mt-1.5 font-mono text-[11.5px] text-tc-faint">{adhocVatPreview(cents, inclVat, vatDefault)}</p>}
+            </div>
+          )}
           {several && (
             <div>
               <span className={TC_MICRO}>Billed by</span>

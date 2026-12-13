@@ -5,6 +5,8 @@ import {
   EMPTY_BASKET,
   SETTLE_LOCK_NOTICE,
   addAdhocLine,
+  adhocVatPreview,
+  typedLineIncludesVat,
   addProduct,
   basketAllowance,
   counterLineInput,
@@ -587,6 +589,46 @@ describe("a line typed at the till", () => {
       adhoc: { title: "Headlight restoration", unitCents: 250_000, legalEntityId: co },
     });
     expect(counterLineInput({ product: brakePad, qty: 2 })).not.toHaveProperty("adhoc");
+  });
+
+  describe("price includes VAT", () => {
+    const totalsOf = (over: Parameters<typeof typed>[0]) => {
+      const [l] = addAdhocLine(EMPTY_BASKET, typed(over)).lines;
+      return computeTotals([{ qty: l.qty, unitCents: l.product.priceCents, vatRatePct: l.product.vatRate, priceInclusive: l.product.priceIncludesVat }]);
+    };
+
+    it("a VAT-inclusive Rs 1,150 bills Rs 1,000 + Rs 150 VAT = Rs 1,150", () => {
+      expect(totalsOf({ priceCents: 115_000, priceIncludesVat: true })).toMatchObject({ subtotalCents: 100_000, vatCents: 15_000, totalCents: 115_000 });
+    });
+
+    it("a VAT-exclusive Rs 1,000 bills Rs 1,000 + Rs 150 VAT = Rs 1,150 — as before", () => {
+      expect(totalsOf({ priceCents: 100_000, priceIncludesVat: false })).toMatchObject({ subtotalCents: 100_000, vatCents: 15_000, totalCents: 115_000 });
+    });
+
+    it("sends the choice with the typed line, and it is what the totals use", () => {
+      const [line] = addAdhocLine(EMPTY_BASKET, typed({ priceCents: 115_000, priceIncludesVat: true })).lines;
+      expect(counterLineInput(line)).toMatchObject({ adhoc: { unitCents: 115_000, priceIncludesVat: true } });
+      const [net] = addAdhocLine(EMPTY_BASKET, typed()).lines;
+      expect(counterLineInput(net)).toMatchObject({ adhoc: { priceIncludesVat: false } });
+    });
+
+    it("the cashier's choice wins where VAT applies; a no-VAT company falls back to the shop's convention", () => {
+      expect(typedLineIncludesVat(true, true, false)).toBe(true);
+      expect(typedLineIncludesVat(false, true, true)).toBe(false);
+      expect(typedLineIncludesVat(undefined, true, true)).toBe(true); // the tablet sends no choice
+      expect(typedLineIncludesVat(undefined, true, false)).toBe(false);
+      expect(typedLineIncludesVat(true, false, false)).toBe(false); // no VAT: nothing to include
+    });
+
+    it("a no-VAT company bills the typed price with no VAT either way", () => {
+      expect(totalsOf({ priceCents: 115_000, vatRate: 0, priceIncludesVat: false })).toMatchObject({ subtotalCents: 115_000, vatCents: 0, totalCents: 115_000 });
+    });
+
+    it("previews the split from the shared line arithmetic", () => {
+      expect(adhocVatPreview(115_000, true, 15)).toBe("Rs 1,000.00 + Rs 150.00 VAT = Rs 1,150.00");
+      expect(adhocVatPreview(100_000, false, 15)).toBe("Rs 1,000.00 + Rs 150.00 VAT = Rs 1,150.00");
+      expect(adhocVatPreview(100_000, true, 15)).toBe("Rs 869.57 + Rs 130.43 VAT = Rs 1,000.00");
+    });
   });
 });
 

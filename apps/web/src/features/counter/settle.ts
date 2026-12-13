@@ -2,6 +2,7 @@ import type { CounterProduct } from "@/lib/supabase/queries/counter";
 import {
   CARWASH_MAX_PCT,
   computeAllowance,
+  computeLineTotals,
   formatMUR,
   lineAllowanceCents,
   type Allowance,
@@ -164,11 +165,26 @@ export function addProduct(b: Basket, p: CounterProduct): Basket {
 export const ADHOC_PREFIX = "adhoc:";
 export const isAdhocId = (id: string) => id.startsWith(ADHOC_PREFIX);
 
+/** Whether a typed line's price already includes VAT. The cashier's choice wins where VAT applies;
+ *  a company that charges no VAT has nothing to include, so the shop's own convention stands.
+ *  One rule for the screen and the server — they must agree or the till shows a total the
+ *  invoice will not carry. */
+export function typedLineIncludesVat(choice: boolean | undefined, companyVatRegistered: boolean, shopInclusive: boolean): boolean {
+  return companyVatRegistered && choice !== undefined ? choice : shopInclusive;
+}
+
+/** "Rs 1,000.00 + Rs 150.00 VAT = Rs 1,150.00" — what a typed price comes to on the bill, from
+ *  the same line arithmetic the totals use (never a second ÷(1+VAT)). */
+export function adhocVatPreview(priceCents: number, includesVat: boolean, vatRatePct: number): string {
+  const { exclCents, vatCents } = computeLineTotals({ qty: 1, unitCents: priceCents, vatRatePct, priceInclusive: includesVat });
+  return `${formatMUR(exclCents)} + ${formatMUR(vatCents)} VAT = ${formatMUR(exclCents + vatCents)}`;
+}
+
 export interface AdhocLineInput {
   /** Unique per typed line, so two typed lines never merge into one. */
   id: string;
   name: string;
-  /** What was typed: the shelf price when the shop quotes gross, else the VAT-exclusive one. */
+  /** What was typed: the VAT-inclusive price when `priceIncludesVat`, else the VAT-exclusive one. */
   priceCents: number;
   /** "Billed by" — only meaningful on a shop with several companies; null leaves it with the main one. */
   companyId: string | null;
@@ -211,7 +227,7 @@ export function counterLineInput(l: CartLine) {
     discountPct: l.discountPct,
     discountAmountCents: l.discountAmountCents,
     ...(isAdhocId(l.product.id)
-      ? { adhoc: { title: l.product.name, unitCents: l.product.priceCents, legalEntityId: l.product.legalEntityId ?? null } }
+      ? { adhoc: { title: l.product.name, unitCents: l.product.priceCents, legalEntityId: l.product.legalEntityId ?? null, priceIncludesVat: l.product.priceIncludesVat } }
       : {}),
   };
 }

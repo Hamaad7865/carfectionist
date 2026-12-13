@@ -10,7 +10,7 @@ import { backOfficeTillId } from "@/lib/supabase/till";
 import * as rpc from "@/lib/supabase/rpc";
 import { computeTotals, formatMUR, rupeesToCents } from "@/lib/money";
 import { KEEP_QUOTE_TOGETHER_KEY } from "@/lib/documents/company-split";
-import { isAdhocId, isDeterministicRejection, type SettlePhase } from "./settle";
+import { isAdhocId, isDeterministicRejection, typedLineIncludesVat, type SettlePhase } from "./settle";
 import { fitSplitToTotal, planSplit } from "./split";
 
 const ROLES = ["owner", "manager", "cashier"] as const;
@@ -43,6 +43,10 @@ const lineSchema = z.object({
     title: z.string().trim().min(1).max(200),
     unitCents: z.number().int().positive().max(100_000_000_000),
     legalEntityId: z.string().uuid().nullable().optional(),
+    // The cashier's "price includes VAT" choice for this line. Absent (the tablet, older tabs)
+    // = the shop's own convention. The ledger extracts the VAT from a flagged price, so the
+    // line totals exactly what was typed (20260812000020) — no conversion happens here.
+    priceIncludesVat: z.boolean().optional(),
   }).optional(),
 }).refine((l) => isAdhocId(l.productId) === (l.adhoc !== undefined), {
   message: "A typed line carries its description and price.",
@@ -168,7 +172,7 @@ async function catalogueLines(
         discount_amount: (l.discountAmountCents ?? 0) / 100,
         vat_rate: noVat(company) ? 0 : vatDefault,
         sort_order: i,
-        price_includes_vat: typedLineInclusive,
+        price_includes_vat: typedLineIncludesVat(l.adhoc.priceIncludesVat, !noVat(company), typedLineInclusive),
         // Same as the tablet: a typed counter line states no kind, so the shop's default
         // (service) discount policy answers for it.
         line_kind: null,

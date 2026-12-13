@@ -26,6 +26,8 @@ import {
   addAdhocLine,
   basketAllowance,
   counterLineInput,
+  typedLineIncludesVat,
+  adhocVatPreview,
   discountBlockReason,
   lineDiscountLimits,
   patchLine as patchLineIn,
@@ -206,18 +208,20 @@ export function CounterSale({
   }, [customer, customerId, customers]);
 
   const add = (p: CounterProduct) => setBasket((b) => addProduct(b, p));
-  // A line typed at the till. Gross shops type what the customer pays; the server decides VAT
-  // and the gross flag again from the same settings, so these only keep the screen in step.
-  const addAdhoc = (name: string, priceCents: number, companyId: string | null) => {
+  // A line typed at the till. The cashier says whether the typed price includes VAT (default: the
+  // shop's own convention); the server decides VAT and applies the same rule, so these only keep
+  // the screen in step. A flagged line is stored as typed and the database extracts the VAT.
+  const addAdhoc = (name: string, priceCents: number, companyId: string | null, priceIncludesVat: boolean) => {
     // A company that isn't VAT-registered bills no VAT — the server decides the same way.
-    const co = companies.find((c) => c.id === companyId);
+    const co = companies.find((c) => c.id === companyId) ?? mainCompany;
+    const vatApplies = !co || co.vatRegistered;
     setBasket((b) => addAdhocLine(b, {
       id: crypto.randomUUID(),
       name,
       priceCents,
       companyId: severalCompanies ? companyId : null,
-      vatRate: co && !co.vatRegistered ? 0 : vatDefault,
-      priceIncludesVat: pricesInclVat,
+      vatRate: vatApplies ? vatDefault : 0,
+      priceIncludesVat: typedLineIncludesVat(priceIncludesVat, vatApplies, pricesInclVat),
       policy: policyOf(null, "service", posRules.policyDefaults),
     }));
     setAdhocOpen(false);
@@ -661,7 +665,7 @@ export function CounterSale({
                   <button disabled={frozen || lim.disabled} onClick={() => patchLine(l.product.id, { discountKind: l.discountKind === "amount" ? "percent" : "amount", discountPct: 0, discountAmountCents: 0 })} className="grid h-7 w-6 place-items-center text-[10px] font-bold text-faint disabled:cursor-not-allowed disabled:opacity-50">{l.discountKind === "amount" ? "Rs" : "%"}</button>
                   <input value={l.discountKind === "amount" ? (l.discountAmountCents ? String(l.discountAmountCents / 100) : "") : (l.discountPct || "")} readOnly={frozen} disabled={lim.disabled} onChange={(e) => l.discountKind === "amount" ? patchLine(l.product.id, { discountAmountCents: Math.min(lim.amtMaxCents, Math.max(0, parseMoneyInput(e.target.value) ?? 0)) }) : patchLine(l.product.id, { discountPct: Math.min(lim.pctMax, Math.max(0, parseFloat(e.target.value) || 0)) })} inputMode="decimal" placeholder="disc" className="h-7 w-10 bg-transparent pr-1 text-right text-[11px] text-body outline-none placeholder:text-faint disabled:cursor-not-allowed" />
                 </div>
-                <span className="num order-6 ml-auto text-right text-[13px] font-bold text-ink">{formatMUR(pricesInclVat ? lt.exclCents + lt.vatCents : lt.exclCents)}</span>
+                <span className="num order-6 ml-auto text-right text-[13px] font-bold text-ink">{formatMUR(pricesInclVat || l.product.priceIncludesVat ? lt.exclCents + lt.vatCents : lt.exclCents)}</span>
                 <button disabled={frozen} onClick={() => setQty(l.product.id, 0)} aria-label={`Remove ${l.product.name}`} className="order-2 grid size-8 shrink-0 place-items-center rounded-md text-faint hover:text-rose disabled:opacity-50 disabled:hover:text-faint"><X size={15} /></button>
                 <div className="order-3 h-0 basis-full" aria-hidden />
               </div>
@@ -846,7 +850,8 @@ export function CounterSale({
       {adhocOpen && (
         <AdhocLineDialog
           pricesInclVat={pricesInclVat}
-          companies={severalCompanies ? companies : []}
+          vatDefault={vatDefault}
+          companies={companies}
           defaultCompanyId={mainCompany?.id ?? null}
           onClose={() => setAdhocOpen(false)}
           onAdd={addAdhoc}
@@ -887,24 +892,33 @@ export function CounterSale({
 /** Type a one-off line: description + price (saves with product_id = null). */
 function AdhocLineDialog({
   pricesInclVat,
+  vatDefault,
   companies,
   defaultCompanyId,
   onClose,
   onAdd,
 }: {
   pricesInclVat: boolean;
-  /** Empty on a one-company shop — there is nothing to choose. */
+  vatDefault: number;
+  /** Every active company. The "Billed by" choice shows only when there is more than one. */
   companies: CounterCompany[];
   defaultCompanyId: string | null;
   onClose: () => void;
-  onAdd: (name: string, priceCents: number, companyId: string | null) => void;
+  onAdd: (name: string, priceCents: number, companyId: string | null, priceIncludesVat: boolean) => void;
 }) {
   const [name, setName] = useState("");
   const [price, setPrice] = useState("");
   const [company, setCompany] = useState<string | null>(defaultCompanyId);
+  // Which side of VAT the typed price is on. Starts on the shop's convention (excluding, unless
+  // the shop quotes gross) and only matters for a company that charges VAT.
+  const [inclVat, setInclVat] = useState(pricesInclVat);
   const cents = parseMoneyInput(price) ?? 0;
   const ok = name.trim().length > 0 && cents > 0;
-  const submit = () => { if (ok) onAdd(name.trim(), cents, companies.length > 1 ? company : null); };
+  const several = companies.length > 1;
+  const billing = companies.find((c) => c.id === (company ?? defaultCompanyId)) ?? null;
+  const vatApplies = billing ? billing.vatRegistered : true;
+  const priceIncl = vatApplies ? inclVat : pricesInclVat;
+  const submit = () => { if (ok) onAdd(name.trim(), cents, several ? company : null, priceIncl); };
 
   return (
     <div className="fixed inset-0 z-[70] flex items-center justify-center p-4">
@@ -925,7 +939,7 @@ function AdhocLineDialog({
         />
 
         <label className="mt-4 block text-[10.5px] font-bold uppercase tracking-[0.12em] text-faint">
-          Unit price (Rs, {pricesInclVat ? "incl." : "excl."} VAT)
+          Unit price (Rs, {priceIncl ? "incl." : "excl."} VAT)
         </label>
         <input
           value={price}
@@ -936,7 +950,27 @@ function AdhocLineDialog({
           className="num mt-1.5 h-11 w-full rounded-[11px] border border-line-2 bg-sub px-3 text-[15px] font-bold text-ink outline-none focus:border-brand"
         />
 
-        {companies.length > 1 && (
+        {vatApplies && (
+          <div role="radiogroup" aria-label="Price includes VAT" className="mt-2 grid grid-cols-2 gap-1 rounded-[11px] border border-line-2 bg-sub p-1">
+            {([false, true] as const).map((incl) => (
+              <button
+                key={String(incl)}
+                type="button"
+                role="radio"
+                aria-checked={inclVat === incl}
+                onClick={() => setInclVat(incl)}
+                className={`h-8 rounded-[8px] text-[12.5px] font-semibold ${inclVat === incl ? "bg-card text-ink shadow-sm" : "text-muted"}`}
+              >
+                {incl ? "Includes VAT" : "Excludes VAT"}
+              </button>
+            ))}
+          </div>
+        )}
+        {vatApplies && cents > 0 && (
+          <p className="num mt-1.5 text-[11.5px] text-faint">{adhocVatPreview(cents, inclVat, vatDefault)}</p>
+        )}
+
+        {several && (
           <>
             <div className="mt-4 text-[10.5px] font-bold uppercase tracking-[0.12em] text-faint">Billed by</div>
             <div role="radiogroup" aria-label="Billed by" className="mt-1.5 flex flex-col gap-1.5">
