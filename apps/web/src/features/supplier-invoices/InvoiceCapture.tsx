@@ -8,6 +8,7 @@ import { StepRail } from "@/components/easyui-style/step-rail";
 import { StatusPill } from "@/components/easyui-style/status-pill";
 import { btn } from "@/components/ui/button";
 import { createClient } from "@/lib/supabase/browser";
+import { ElapsedChip, ScanStepper, TIMELINE } from "./ScanStepper";
 import { formatMUR } from "@/lib/money";
 import { cn } from "@/lib/utils";
 import {
@@ -76,13 +77,10 @@ interface BatchEntry {
   error?: string;
 }
 
-const TIMELINE = [
-  "Pages stored safely",
-  "Reading the printed text",
-  "Matching the supplier",
-  "Matching lines to products",
-  "Checking the maths",
-] as const;
+/** How long the timer lingers on each step while the reader works. The first step is moved on
+ *  by a real event (the scan is saved), and the last one holds until the answer arrives. */
+const STEP_DWELL_MS: Record<number, number> = { 1: 6500, 2: 2500, 3: 3500 };
+const LAST_TIMED_STEP = TIMELINE.length - 1;
 
 function timelineNotes(summary: ScanSummary | null, pageCount: number): string[] {
   if (!summary) return TIMELINE.map(() => "");
@@ -124,13 +122,14 @@ export function InvoiceCapture({
   const finished = !reading && (summary != null || (batch.length > 0 && batch.every((b) => b.state === "done" || b.state === "error")));
   const idle = !reading && !finished;
 
-  // The reader runs as one request, so the steps below move on a timer while it works and
-  // switch to the real results the moment they arrive. Nothing is claimed before then.
+  // The reader runs as one request. Step 1 moves on when the scan is really saved (see readOne);
+  // the rest move on a timer while the reader works and switch to the real results the moment
+  // they arrive. Nothing is claimed before then.
   useEffect(() => {
-    if (!reading || mode !== "one") return;
-    const timer = window.setInterval(() => setActiveStep((step) => Math.min(step + 1, 3)), 2200);
-    return () => window.clearInterval(timer);
-  }, [reading, mode]);
+    if (!reading || mode !== "one" || activeStep < 1 || activeStep >= LAST_TIMED_STEP) return;
+    const timer = window.setTimeout(() => setActiveStep((step) => step + 1), STEP_DWELL_MS[activeStep]);
+    return () => window.clearTimeout(timer);
+  }, [reading, mode, activeStep]);
 
   async function uploadFile(item: UploadFileItem, onProgress: (progress: number) => void) {
     const file = item.rawFile;
@@ -164,6 +163,8 @@ export function InvoiceCapture({
       id = created.data.id;
     }
     setScanId(id);
+    // The pages are saved: that is a real event, so the stepper moves past step 1 now.
+    if (mode === "one") setActiveStep((step) => Math.max(step, 1));
     const processed = await processSupplierInvoiceAction(id);
     return { id, processed };
   }
@@ -188,7 +189,6 @@ export function InvoiceCapture({
           throw new Error(processed.error);
         }
         setSummary(processed.data);
-        setActiveStep(5);
       } else {
         const entries: BatchEntry[] = files.map((file, index) => ({
           key: `${index}-${file.path}`,
@@ -335,9 +335,12 @@ export function InvoiceCapture({
         </section>
 
         <section className="rounded-3xl border border-line bg-card p-6 sm:p-7" aria-live="polite">
-          <p className="text-[11px] font-extrabold uppercase tracking-[0.14em] text-link">
-            {idle ? "What happens next" : reading ? "Reading" : "Read complete"}
-          </p>
+          <div className="flex items-center justify-between gap-3">
+            <p className="text-[11px] font-extrabold uppercase tracking-[0.14em] text-link">
+              {idle ? "What happens next" : reading ? "Reading" : "Read complete"}
+            </p>
+            {reading && <ElapsedChip />}
+          </div>
           <h2 className="mt-1.5 font-display text-[22px] font-bold tracking-[-0.01em] text-ink">{heading}</h2>
           <p className="mt-2 text-[13.5px] leading-6 text-muted">
             {idle
@@ -350,36 +353,12 @@ export function InvoiceCapture({
           </p>
 
           {mode === "one" || idle ? (
-            <ol className="mt-6 flex flex-col">
-              {TIMELINE.map((title, i) => {
-                const complete = !idle && !reading ? summary != null : activeStep > i;
-                const active = reading && activeStep === i;
-                return (
-                  <li key={title} className="flex gap-4">
-                    <div className="flex flex-col items-center">
-                      <span
-                        aria-hidden
-                        className={cn(
-                          "grid size-7 place-items-center rounded-full text-[12px] font-extrabold",
-                          complete && "bg-mint text-white",
-                          active && "bg-link text-card shadow-[0_0_0_5px_color-mix(in_oklab,var(--color-link)_22%,transparent)]",
-                          !complete && !active && "bg-sub text-muted",
-                        )}
-                      >
-                        {complete ? <Check size={14} strokeWidth={3} /> : i + 1}
-                      </span>
-                      {i < TIMELINE.length - 1 && <span aria-hidden className={cn("mt-1 min-h-3.5 w-0.5 flex-1", complete ? "bg-mint" : "bg-line-2")} />}
-                    </div>
-                    <div className="min-w-0 flex-1 pb-5">
-                      <p className={cn("text-[14.5px] font-extrabold leading-7", complete || active ? "text-ink" : "text-muted")}>{title}</p>
-                      <p className={cn("text-[12.5px] leading-5", active ? "italic text-muted" : complete ? "text-body" : "text-muted")}>
-                        {idle ? "Waiting to start" : complete ? notes[i] || "Done" : active ? "Working on it…" : "Up next"}
-                      </p>
-                    </div>
-                  </li>
-                );
-              })}
-            </ol>
+            <ScanStepper
+              phase={reading ? "reading" : finished ? "done" : "idle"}
+              activeStep={activeStep}
+              uploadedCount={uploadedCount}
+              notes={notes}
+            />
           ) : (
             <ul className="mt-6 flex flex-col gap-2">
               {batch.map((entry) => (
