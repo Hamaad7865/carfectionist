@@ -20,9 +20,18 @@ const blank = (name: string): FormState => ({ name, isCompany: false, phone: "",
 export function NewCustomerButton({
   defaultName,
   onCreated,
+  subtitle = "Add a customer and bill this document to them",
+  submitLabel = "Create & bill to",
+  triggerClassName = "flex h-11 shrink-0 items-center gap-1.5 rounded-[11px] border border-line-2 bg-card px-3.5 text-[13px] font-bold text-body hover:border-brand",
+  disabled = false,
 }: {
   defaultName: string;
   onCreated: (c: BuilderCustomer) => void;
+  /** The counter reuses this dialog; these let it say "sale" instead of "document". */
+  subtitle?: string;
+  submitLabel?: string;
+  triggerClassName?: string;
+  disabled?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -70,8 +79,9 @@ export function NewCustomerButton({
       <button
         type="button"
         onClick={launch}
+        disabled={disabled}
         title="Create a new customer"
-        className="flex h-11 shrink-0 items-center gap-1.5 rounded-[11px] border border-line-2 bg-card px-3.5 text-[13px] font-bold text-body hover:border-brand"
+        className={triggerClassName}
       >
         <UserPlus size={16} strokeWidth={2.2} /> New
       </button>
@@ -80,12 +90,12 @@ export function NewCustomerButton({
         open={open}
         onClose={() => setOpen(false)}
         title="New customer"
-        subtitle="Add a customer and bill this document to them"
+        subtitle={subtitle}
         footer={
           <div className="flex justify-end gap-2">
             <button onClick={() => setOpen(false)} className={btn("quiet", "lg")}>Cancel</button>
             <button onClick={submit} disabled={busy || !f.name.trim()} className={btn("primary", "lg", "px-5")}>
-              {busy ? "Saving…" : "Create & bill to"}
+              {busy ? "Saving…" : submitLabel}
             </button>
           </div>
         }

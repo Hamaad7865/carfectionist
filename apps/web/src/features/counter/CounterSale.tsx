@@ -4,7 +4,7 @@ import { attrLabel, pickerMatches } from "@/lib/products/attrs-row";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Search, Minus, Plus, X, Printer, FileText, MessageCircle, Mail, Download, ArrowRight, ShoppingCart, AlertTriangle, PanelLeftClose, PanelLeftOpen, KeyRound } from "lucide-react";
+import { Search, Minus, Plus, X, Printer, FileText, MessageCircle, Mail, Download, ArrowRight, ShoppingCart, AlertTriangle, PanelLeftClose, PanelLeftOpen, KeyRound, Banknote, CreditCard, Smartphone, Landmark, ScrollText, NotebookPen, UserRound, Check, ScanBarcode, ReceiptText, type LucideIcon } from "lucide-react";
 import { printDocsHref } from "@/lib/documents/print-href";
 import type { CounterCompany, CounterProduct } from "@/lib/supabase/queries/counter";
 import type { PosRules } from "@/lib/supabase/queries/builder";
@@ -14,12 +14,13 @@ import { counterSaleAction, type CounterResult } from "./actions";
 import { setProductPriceAction } from "@/features/products/actions";
 import { getReceiptDataAction } from "./receipt-action";
 import type { ReceiptData } from "@/lib/supabase/queries/receipt";
-import { btn, btnBase } from "@/components/ui/button";
+import { btn } from "@/components/ui/button";
 import { useDeviceWhatsAppShare, useWhatsApp } from "@/components/shell/ShopFeatures";
 import { DeviceWhatsAppShare } from "@/components/DeviceWhatsAppShare";
 import { shareCaption } from "@/lib/whatsapp-share";
 import { SendDocumentDialog } from "@/features/documents/SendDocumentDialog";
 import { OwnerOverrideDialog } from "@/features/documents/OwnerOverrideDialog";
+import { NewCustomerButton } from "@/features/documents/builder/NewCustomerButton";
 import {
   EMPTY_BASKET,
   addProduct,
@@ -54,7 +55,47 @@ const METHODS = [
   { key: "credit", label: "Credit" },
 ] as const;
 type Method = (typeof METHODS)[number]["key"];
+const METHOD_ICON: Record<Method, LucideIcon> = {
+  cash: Banknote,
+  card: CreditCard,
+  juice: Smartphone,
+  bank_transfer: Landmark,
+  cheque: ScrollText,
+  credit: NotebookPen,
+};
+/** The tile's kind marker: services read green, stock blue, consumables amber. */
+const KIND_DOT: Record<string, string> = { service: "bg-mint", consumable: "bg-amber", product: "bg-brand" };
 const fmtQty = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(2));
+
+/** Mauritian notes a customer is likely to hand over for this total: the next round
+ *  hundred and the next note up, never more than three. Fills the tender box only. */
+function quickTenders(totalCents: number): number[] {
+  if (totalCents <= 0) return [];
+  const rs = totalCents / 100;
+  const out = new Set<number>();
+  for (const step of [100, 500, 1000, 2000, 5000]) {
+    const v = Math.ceil(rs / step) * step;
+    if (v > rs) out.add(v);
+  }
+  return [...out].sort((a, b) => a - b).slice(0, 3);
+}
+
+/* This screen's own motion and the ticket's tear line. Scoped by class, never global. */
+const COUNTER_CSS = `
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes csFeed { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
+  @keyframes csTap { 0% { transform: scale(1); } 40% { transform: scale(.96); } 100% { transform: scale(1); } }
+  @keyframes receiptSlide { from { opacity: 0; transform: translateY(22px); } to { opacity: 1; transform: none; } }
+  .cs-feed { animation: csFeed .28s cubic-bezier(.2,.8,.2,1); }
+  .cs-tile:active:not(:disabled) { animation: csTap .18s ease-out; }
+  .cs-receipt { animation: receiptSlide .45s cubic-bezier(.2,.8,.2,1); }
+}
+.cs-tear { position: relative; height: 18px; }
+.cs-tear::before { content: ""; position: absolute; left: 14px; right: 14px; top: 50%; border-top: 2px dashed var(--color-line-2); }
+.cs-tear::after, .cs-tear > i { content: ""; position: absolute; top: 0; width: 18px; height: 18px; border-radius: 999px; background: var(--color-app); border: 1px solid var(--color-line); }
+.cs-tear::after { right: -10px; clip-path: inset(-1px 50% -1px -1px); }
+.cs-tear > i { left: -10px; clip-path: inset(-1px -1px -1px 50%); }
+`;
 
 export function CounterSale({
   products,
@@ -236,6 +277,10 @@ export function CounterSale({
   };
   const patchLine = (id: string, patch: Partial<CartLine>) => setBasket((b) => patchLineIn(b, id, patch));
 
+  // What is already on the ticket, so a tile can show it (presentation only).
+  const inCart = useMemo(() => new Map(cart.map((l) => [l.product.id, l.qty])), [cart]);
+  const quick = quickTenders(totals.totalCents);
+
   const tenderCents = parseMoneyInput(tender);
   const changeCents = method === "cash" && tenderCents != null ? tenderCents - totals.totalCents : null;
 
@@ -316,25 +361,31 @@ export function CounterSale({
     };
 
     return (
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-[1fr_360px]">
-        <style>{`@keyframes receiptSlide{from{opacity:0;transform:translateY(22px)}to{opacity:1;transform:translateY(0)}}`}</style>
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_380px]">
+        <style>{COUNTER_CSS}</style>
 
         {/* Confirmation + actions */}
-        <div className="rounded-[18px] border border-line bg-card p-6 sm:p-8">
-          <div className="text-[11px] font-bold uppercase tracking-[0.14em] text-faint">
-            {bills.map((b) => b.number ?? "Invoice").join(" + ")} · Counter 01
-          </div>
-          <div className="mt-3 inline-flex items-center gap-2 rounded-full bg-[rgba(13,167,124,0.12)] px-3 py-1">
-            <span className="size-2 rounded-full bg-mint" />
-            <span className="text-[11px] font-bold uppercase tracking-wide text-mint">{done.onAccount ? "Recorded on account" : "Payment confirmed"}</span>
+        <div className="flex min-w-0 flex-col rounded-[20px] border border-line bg-card p-5 sm:p-7">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="inline-flex items-center gap-2 rounded-full bg-mint/12 py-1 pl-1 pr-3">
+              <span className="grid size-6 place-items-center rounded-full bg-mint text-white"><Check size={14} strokeWidth={3} /></span>
+              <span className="text-[12px] font-bold text-mint">{done.onAccount ? "Recorded on account" : "Payment confirmed"}</span>
+            </div>
+            <div className="num text-[11.5px] font-bold tracking-[0.08em] text-faint">
+              {bills.map((b) => b.number ?? "Invoice").join(" + ")}
+            </div>
           </div>
 
-          <div className="mt-5 text-[11px] font-bold uppercase tracking-wide text-faint">{bigLabel}</div>
-          <div className="num mt-1 text-[46px] font-extrabold leading-none text-ink-strong">{formatMUR(bigCents)}</div>
-          <div className="mt-2 text-[13px] text-muted">{subtitle}</div>
+          {/* The till's customer display, now showing the outcome */}
+          <div className="mt-5 rounded-[16px] bg-[#0f1720] px-5 py-5 text-white ring-1 ring-white/10 sm:px-6 sm:py-6">
+            <div className="text-[11px] font-bold uppercase tracking-[0.16em] opacity-60">{bigLabel}</div>
+            <div className="num mt-1.5 font-display text-[44px] font-extrabold leading-none tracking-[-0.02em] sm:text-[54px]">{formatMUR(bigCents)}</div>
+            <div className="mt-3 text-[13px] opacity-70">{subtitle}</div>
+          </div>
 
-          <div className="mt-6 flex flex-wrap gap-2.5">
-            <button onClick={printThermal} className={btn("primary", "lg", "gap-2 text-[14px] px-5")}>
+          <div className="mt-5 text-[11px] font-bold uppercase tracking-[0.14em] text-faint">Give the customer their receipt</div>
+          <div className="mt-2.5 flex flex-wrap gap-2">
+            <button onClick={printThermal} className={btn("primary", "lg", "gap-2 px-5 text-[14px]")}>
               <Printer size={17} /> {many ? `Print ${bills.length} receipts` : "Print receipt"}
             </button>
             <button onClick={() => window.open(printDocsHref(billIds), "_blank")} className={btn("subtle", "lg", "gap-2")}>
@@ -376,28 +427,35 @@ export function CounterSale({
             </div>
           )}
 
-          <div className="mt-6 flex items-center justify-between rounded-[14px] border border-line bg-sub px-4 py-3">
-            <div className="flex min-w-0 items-center gap-3">
-              <div className="grid size-9 shrink-0 place-items-center rounded-[10px] bg-[rgba(43,140,255,0.1)] text-link"><ShoppingCart size={17} /></div>
-              <div className="min-w-0">
-                <div className="text-[13px] font-bold text-body">New ticket ready</div>
-                <div className="truncate text-[11.5px] text-muted">Start the next walk-in sale</div>
-              </div>
-            </div>
-            <button onClick={reset} className={btnBase("lg", "bg-ink font-bold text-card")}>
-              Start <ArrowRight size={15} />
-            </button>
+          <div className="mt-4 flex flex-wrap gap-x-4 gap-y-1">
+            {bills.map((b, i) => (
+              <Link key={b.id} href={`/sales/${b.id}`} className="text-[12.5px] font-semibold text-link hover:underline">
+                {many ? `View ${billLabel(b.id, i)} invoice →` : "View invoice →"}
+              </Link>
+            ))}
           </div>
 
-          {bills.map((b, i) => (
-            <Link key={b.id} href={`/sales/${b.id}`} className="mr-4 mt-4 inline-block text-[12.5px] font-semibold text-link">
-              {many ? `View ${billLabel(b.id, i)} invoice →` : "View invoice →"}
-            </Link>
-          ))}
+          <div className="mt-auto pt-6">
+            <button
+              onClick={reset}
+              className="group flex w-full items-center justify-between gap-3 rounded-[14px] border border-line-2 bg-sub px-4 py-3.5 text-left transition hover:border-brand"
+            >
+              <span className="flex min-w-0 items-center gap-3">
+                <span className="grid size-10 shrink-0 place-items-center rounded-[11px] bg-brand/10 text-link"><ShoppingCart size={18} /></span>
+                <span className="min-w-0">
+                  <span className="block text-[14px] font-bold text-ink">Start the next sale</span>
+                  <span className="block truncate text-[12px] text-muted">A fresh ticket for the next walk-in</span>
+                </span>
+              </span>
+              <span className="grid size-9 shrink-0 place-items-center rounded-full bg-ink-strong text-card transition group-hover:translate-x-0.5">
+                <ArrowRight size={16} />
+              </span>
+            </button>
+          </div>
         </div>
 
         {/* Receipt — one tab per issuing company when the sale produced more than one */}
-        <div className="flex flex-col items-center gap-3 rounded-[18px] border border-line p-5" style={{ background: "#ece5d8" }}>
+        <div className="flex flex-col items-center gap-3 rounded-[20px] border border-line p-5" style={{ background: "#ece5d8" }}>
           {many && (
             // The panel stays cream in dark mode (it mimics paper), so the tabs use fixed colours.
             <div role="tablist" aria-label="Receipts" className="flex w-full flex-wrap gap-1.5 rounded-[12px] bg-[#fbf8f2] p-1">
@@ -416,13 +474,16 @@ export function CounterSale({
             </div>
           )}
           {receipt ? (
-            <div key={bills[activeIdx].id} style={{ animation: "receiptSlide .45s cubic-bezier(.2,.8,.2,1)" }}>
+            <div key={bills[activeIdx].id} className="cs-receipt">
               <ReceiptCard r={receipt} />
             </div>
           ) : receiptError ? (
-            <div className="py-24 text-center text-[12.5px] text-faint">Receipt preview unavailable.<br />Print / PDF still work.</div>
+            <div className="py-24 text-center text-[12.5px] text-[#6b7480]">Receipt preview unavailable.<br />Print / PDF still work.</div>
           ) : (
-            <div className="py-24 text-[12.5px] text-faint">Preparing receipt…</div>
+            <div className="flex flex-col items-center gap-2 py-24 text-[12.5px] text-[#6b7480]">
+              <ReceiptText size={22} className="opacity-60" />
+              Preparing receipt…
+            </div>
           )}
         </div>
       </div>
@@ -433,32 +494,40 @@ export function CounterSale({
     // minmax(0,1fr) + min-w-0: a grid track's min width defaults to its CONTENT's
     // width, and the 57-category chip strip (shrink-0 nowrap) is ~4000px wide —
     // without these the whole page blows out horizontally and the ticket panel
-    // lands off-screen.
-    <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_380px]">
+    // lands off-screen. On lg+ both panels share one viewport-tall row, so the
+    // catalogue and the ticket scroll inside themselves and Charge never leaves view.
+    <div className="grid grid-cols-1 gap-4 lg:h-[calc(100dvh-178px)] lg:min-h-[560px] lg:grid-cols-[minmax(0,1fr)_340px] xl:grid-cols-[minmax(0,1fr)_360px] 2xl:grid-cols-[minmax(0,1fr)_400px]">
+      <style>{COUNTER_CSS}</style>
+
       {/* catalogue: collapsible category rail (left) + search + product grid */}
-      <div className="flex min-w-0 rounded-[15px] border border-line bg-card">
-        {/* category rail — vertical, searchable, collapsible (owner request; mirrors the tablet) */}
+      <div className="flex min-h-0 min-w-0 overflow-hidden rounded-[18px] border border-line bg-card">
+        {/* category rail — vertical, searchable, collapsible (owner request; mirrors the tablet).
+            From xl up only: below that the product grid needs the width, and the dropdown
+            under the search box does the same job. */}
         {categories.length > 0 && (
           catOpen ? (
-            <div className="hidden w-[212px] shrink-0 flex-col border-r border-line lg:flex">
-              <div className="flex items-center gap-1.5 border-b border-line p-2.5">
+            <div className="hidden w-[216px] shrink-0 flex-col border-r border-line bg-sub/60 xl:flex">
+              <div className="flex items-center justify-between px-4 pb-2 pt-4">
+                <span className="text-[10.5px] font-bold uppercase tracking-[0.14em] text-faint">Categories</span>
+                <button onClick={() => setCatOpen(false)} title="Collapse categories" aria-label="Collapse categories" className="-mr-1.5 grid size-8 shrink-0 place-items-center rounded-[8px] text-faint hover:bg-shade/5 hover:text-body">
+                  <PanelLeftClose size={16} />
+                </button>
+              </div>
+              <div className="px-3 pb-2">
                 <input
-                  className="h-9 w-full min-w-0 rounded-[9px] border border-line-2 bg-sub px-2.5 text-[12px] text-ink outline-none placeholder:text-faint focus:border-brand"
+                  className="h-9 w-full min-w-0 rounded-[9px] border border-line-2 bg-card px-2.5 text-[12px] text-ink outline-none placeholder:text-faint focus:border-brand"
                   placeholder="Filter categories…"
                   value={catQuery}
                   onChange={(e) => setCatQuery(e.target.value)}
                 />
-                <button onClick={() => setCatOpen(false)} title="Collapse categories" className="grid size-9 shrink-0 place-items-center rounded-[9px] text-faint hover:bg-sub hover:text-body">
-                  <PanelLeftClose size={16} />
-                </button>
               </div>
-              <div className="flex max-h-[62vh] flex-1 flex-col gap-[2px] overflow-y-auto p-2">
+              <div className="flex min-h-0 flex-1 flex-col gap-px overflow-y-auto px-2 pb-3">
                 <button
                   onClick={() => setCat("")}
-                  className={`relative flex h-9 shrink-0 items-center rounded-[8px] px-3 text-left text-[12.5px] font-semibold ${cat === "" ? "bg-[rgba(43,140,255,0.10)] text-link" : "text-body hover:bg-sub"}`}
+                  className={`relative flex h-9 shrink-0 items-center rounded-[9px] px-3 text-left text-[12.5px] font-semibold transition-colors ${cat === "" ? "bg-card text-ink shadow-[0_1px_2px_rgba(15,23,32,0.08)] ring-1 ring-line" : "text-body hover:bg-shade/5"}`}
                 >
                   {cat === "" && <span className="grad-rail absolute bottom-2 left-0 top-2 w-[3px] rounded-r-[3px]" />}
-                  <span className="flex-1">All</span>
+                  <span className="flex-1">All products</span>
                   <span className="num text-[10.5px] text-faint">{products.length}</span>
                 </button>
                 {railCats.map((c) => (
@@ -466,7 +535,7 @@ export function CounterSale({
                     key={c}
                     onClick={() => setCat(c)}
                     title={c}
-                    className={`relative flex h-9 shrink-0 items-center gap-2 rounded-[8px] px-3 text-left text-[12px] font-semibold ${cat === c ? "bg-[rgba(43,140,255,0.10)] text-link" : "text-body hover:bg-sub"}`}
+                    className={`relative flex h-9 shrink-0 items-center gap-2 rounded-[9px] px-3 text-left text-[12px] font-semibold transition-colors ${cat === c ? "bg-card text-ink shadow-[0_1px_2px_rgba(15,23,32,0.08)] ring-1 ring-line" : "text-body hover:bg-shade/5"}`}
                   >
                     {cat === c && <span className="grad-rail absolute bottom-2 left-0 top-2 w-[3px] rounded-r-[3px]" />}
                     <span className="min-w-0 flex-1 truncate">{c}</span>
@@ -477,8 +546,8 @@ export function CounterSale({
               </div>
             </div>
           ) : (
-            <div className="hidden w-11 shrink-0 flex-col items-center gap-2 border-r border-line py-2.5 lg:flex">
-              <button onClick={() => setCatOpen(true)} title="Show categories" className="grid size-9 place-items-center rounded-[9px] text-faint hover:bg-sub hover:text-body">
+            <div className="hidden w-12 shrink-0 flex-col items-center gap-2 border-r border-line bg-sub/60 py-3 xl:flex">
+              <button onClick={() => setCatOpen(true)} title="Show categories" aria-label="Show categories" className="grid size-9 place-items-center rounded-[9px] text-faint hover:bg-shade/5 hover:text-body">
                 <PanelLeftOpen size={16} />
               </button>
               {cat && <span title={cat} className="size-2 rounded-full bg-brand" />}
@@ -487,153 +556,218 @@ export function CounterSale({
         )}
 
         {/* search + grid */}
-        <div className="flex min-w-0 flex-1 flex-col">
-          <div className="border-b border-line p-3">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <div className="border-b border-line p-3 sm:p-4">
             <div className="relative">
-              <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-faint" />
+              <Search size={17} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-faint" />
               <input
-                className="h-11 w-full rounded-[11px] border border-line-2 bg-sub pl-9 pr-3 text-[14px] text-ink outline-none focus:border-brand"
+                className="h-12 w-full rounded-[12px] border border-line-2 bg-sub pl-10 pr-11 text-[14.5px] font-medium text-ink outline-none transition placeholder:font-normal placeholder:text-faint focus:border-brand focus:bg-card focus:ring-4 focus:ring-brand/10"
                 placeholder="Search products or scan a barcode…"
                 value={q}
                 onChange={(e) => setQ(e.target.value)}
                 autoFocus
               />
+              {q ? (
+                <button type="button" onClick={() => setQ("")} aria-label="Clear search" className="absolute right-2 top-1/2 grid size-8 -translate-y-1/2 place-items-center rounded-[8px] text-faint hover:bg-shade/5 hover:text-body">
+                  <X size={15} />
+                </button>
+              ) : (
+                <ScanBarcode size={17} aria-hidden className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-fainter" />
+              )}
             </div>
             {/* Services vs products. The catalogue is ~800 products to ~70 services,
                 so without this a service is a needle in a haystack at the till. */}
-            <div className="mt-2 flex items-center gap-1.5">
-              {([["all", "All"], ["service", "Services"], ["product", "Products"]] as const).map(([k, label]) => (
-                <button
-                  key={k}
-                  type="button"
-                  onClick={() => setKind(k)}
-                  className={`inline-flex h-8 items-center gap-1.5 rounded-[9px] px-3 text-[12.5px] font-bold ${kind === k ? "grad-brand text-white" : "border border-line-2 bg-card text-body hover:border-brand"}`}
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <div role="radiogroup" aria-label="Show" className="inline-flex rounded-[11px] border border-line-2 bg-sub p-[3px]">
+                {([["all", "All"], ["service", "Services"], ["product", "Products"]] as const).map(([k, label]) => (
+                  <button
+                    key={k}
+                    type="button"
+                    role="radio"
+                    aria-checked={kind === k}
+                    onClick={() => setKind(k)}
+                    className={`inline-flex h-8 items-center gap-1.5 rounded-[8px] px-3 text-[12.5px] font-bold transition-colors ${kind === k ? "bg-card text-ink shadow-[0_1px_3px_rgba(15,23,32,0.12)]" : "text-muted hover:text-body"}`}
+                  >
+                    {k !== "all" && <span className={`size-1.5 rounded-full ${k === "service" ? "bg-mint" : "bg-brand"}`} />}
+                    {label}
+                    <span className="num text-[10.5px] font-semibold text-faint">{kindCounts[k]}</span>
+                  </button>
+                ))}
+              </div>
+              {/* Small screens have no rail — a compact dropdown keeps categories reachable. */}
+              {categories.length > 0 && (
+                <select
+                  value={cat}
+                  onChange={(e) => setCat(e.target.value)}
+                  aria-label="Category"
+                  className={`h-[38px] min-w-[150px] flex-1 rounded-[11px] border bg-sub px-2.5 text-[12.5px] font-semibold text-body outline-none focus:border-brand sm:max-w-[240px] ${catOpen ? "xl:hidden" : ""} ${cat ? "border-brand" : "border-line-2"}`}
                 >
-                  {label}
-                  <span className={`text-[10.5px] font-semibold ${kind === k ? "text-white/70" : "text-faint"}`}>{kindCounts[k]}</span>
-                </button>
-              ))}
+                  <option value="">All categories</option>
+                  {categories.map((c) => (
+                    <option key={c} value={c}>{c}</option>
+                  ))}
+                </select>
+              )}
               {/* Always in reach, as on the tablet: a one-off service or product priced by hand. */}
               <button
                 type="button"
                 disabled={frozen}
                 onClick={() => setAdhocOpen(true)}
                 title="A one-off service or product, priced by hand"
-                className="ml-auto inline-flex h-8 items-center gap-1.5 rounded-[9px] border border-dashed border-line-2 bg-card px-3 text-[12.5px] font-bold text-body hover:border-brand disabled:opacity-50"
+                className="ml-auto inline-flex h-[38px] items-center gap-1.5 rounded-[11px] border border-dashed border-line-2 px-3 text-[12.5px] font-bold text-body transition hover:border-brand hover:text-link disabled:opacity-50"
               >
-                <Plus size={13} /> Ad-hoc line
+                <Plus size={14} /> Ad-hoc line
               </button>
             </div>
-            {/* Small screens have no rail — a compact dropdown keeps categories reachable. */}
-            {categories.length > 0 && (
-              <select
-                value={cat}
-                onChange={(e) => setCat(e.target.value)}
-                className="mt-2 h-9 w-full rounded-[9px] border border-line-2 bg-sub px-2.5 text-[12.5px] font-medium text-body outline-none focus:border-brand lg:hidden"
-              >
-                <option value="">All categories</option>
-                {categories.map((c) => (
-                  <option key={c} value={c}>{c}</option>
-                ))}
-              </select>
-            )}
           </div>
-          <div className="grid max-h-[62vh] grid-cols-2 gap-2 overflow-y-auto p-3 sm:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">
+          <div className="grid max-h-[62vh] auto-rows-min grid-cols-2 gap-2 sm:grid-cols-[repeat(auto-fill,minmax(146px,1fr))] sm:gap-2.5 overflow-y-auto p-3 sm:p-4 lg:max-h-none lg:min-h-0 lg:flex-1">
             {filtered.map((p) => {
               // No price in the catalogue = it cannot be sold, because the sale reads its
               // prices from there. Say so on the tile instead of showing a confident
               // "Rs 0.00", and let a manager put the price on it right here.
               const unpriced = p.priceCents <= 0;
+              const qtyIn = inCart.get(p.id);
+              const out = p.isStocked && p.shopQty <= 0;
               return (
               <button
                 key={p.id}
                 disabled={frozen || (unpriced && !canPrice)}
                 onClick={() => (unpriced ? setPricing(p) : add(p))}
                 title={unpriced && !canPrice ? "This product has no price — a manager has to set one before it can be sold." : undefined}
-                className={`flex flex-col items-start gap-1 rounded-[12px] border p-3 text-left transition disabled:opacity-50 disabled:hover:border-line ${
+                className={`cs-tile group relative flex min-h-[104px] sm:min-h-[112px] flex-col items-start gap-1.5 rounded-[14px] border p-3 text-left transition-[border-color,box-shadow,background-color] disabled:opacity-50 ${
                   unpriced
-                    ? "border-[rgba(245,166,35,0.4)] bg-[rgba(245,166,35,0.06)] hover:border-amber-ink"
-                    : "border-line bg-sub hover:border-brand hover:bg-[rgba(43,140,255,0.05)]"
+                    ? "border-dashed border-amber/60 bg-amber/5 hover:border-amber-ink"
+                    : qtyIn
+                      ? "border-brand bg-brand/[0.06] shadow-[0_0_0_3px_rgba(43,140,255,0.12)]"
+                      : "border-line bg-card hover:border-brand/60 hover:shadow-[0_6px_18px_-8px_rgba(15,23,32,0.25)]"
                 }`}
               >
                 <span className="flex w-full items-center justify-between gap-1">
-                  <span className="text-[9px] font-bold uppercase tracking-wide text-faint">{KIND_LABEL[p.kind] ?? p.kind}</span>
+                  <span className="inline-flex min-w-0 items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.08em] text-faint">
+                    <span className={`size-1.5 shrink-0 rounded-full ${KIND_DOT[p.kind] ?? "bg-faint"}`} />
+                    {KIND_LABEL[p.kind] ?? p.kind}
+                  </span>
                   {/* Shop-floor count, plain number — the tablet's tiles already
                       show it this way. Red at zero; oversold reads 0, not "-1"
                       (same clamp as the tablet). nowrap because the old "0 left"
                       used to stack into two lines on narrow tiles. */}
                   {p.isStocked && (
                     <span
-                      className={`num shrink-0 whitespace-nowrap rounded-[4px] px-1.5 py-0.5 text-[9.5px] font-bold ${
-                        p.shopQty <= 0 ? "bg-[rgba(214,59,80,0.14)] text-rose" : "bg-shade/[0.07] text-muted"
+                      title="In the shop"
+                      className={`num shrink-0 whitespace-nowrap rounded-full px-1.5 py-px text-[10px] font-bold ${
+                        out ? "bg-rose/12 text-rose" : "bg-shade/[0.06] text-muted"
                       }`}
                     >
                       {Math.max(0, p.shopQty)}
                     </span>
                   )}
                 </span>
-                <span className="flex w-full items-center gap-1.5">
+                <span className="flex w-full items-start gap-2">
                   {p.photoUrl && (
                     // eslint-disable-next-line @next/next/no-img-element
-                    <img src={p.photoUrl} alt="" className="size-7 shrink-0 rounded-[6px] object-cover" />
+                    <img src={p.photoUrl} alt="" className="size-9 shrink-0 rounded-[8px] object-cover ring-1 ring-line" />
                   )}
                   <span className="min-w-0">
-                    <span className="line-clamp-2 text-[12.5px] font-semibold leading-tight text-body">{p.name}</span>
-                    {attrLabel(p) && <span className="block truncate text-[10.5px] font-semibold text-muted">{attrLabel(p)}</span>}
+                    <span className="line-clamp-2 text-[13px] font-bold leading-[1.25] text-ink">{p.name}</span>
+                    {attrLabel(p) && <span className="mt-0.5 block truncate text-[11px] font-semibold text-muted">{attrLabel(p)}</span>}
                   </span>
                 </span>
-                {unpriced ? (
-                  <span className="mt-auto text-[11.5px] font-bold text-amber-ink">{canPrice ? "Set a price →" : "No price"}</span>
-                ) : (
-                  // The shelf price, quoted the way the shop quotes it. The tile used to
-                  // print the NET figure while the ticket line beside it printed the GROSS
-                  // one, so tapping Wiper 24 turned "Rs 573.91" into "Rs 660.00 each" —
-                  // the tablet has always grossed it up here (CounterScreen.kt tile).
-                  <span className="num mt-auto text-[13px] font-extrabold text-ink">
-                    {formatMUR(shelfCents(p.priceCents, p.vatRate, pricesInclVat, p.priceIncludesVat))}
-                  </span>
-                )}
+                <span className="mt-auto flex w-full items-end justify-between gap-1 pt-1">
+                  {unpriced ? (
+                    <span className="text-[12px] font-bold text-amber-ink">{canPrice ? "Set a price →" : "No price"}</span>
+                  ) : (
+                    // The shelf price, quoted the way the shop quotes it. The tile used to
+                    // print the NET figure while the ticket line beside it printed the GROSS
+                    // one, so tapping Wiper 24 turned "Rs 573.91" into "Rs 660.00 each" —
+                    // the tablet has always grossed it up here (CounterScreen.kt tile).
+                    <span className="num font-display text-[15px] font-extrabold tracking-[-0.01em] text-ink-strong">
+                      {formatMUR(shelfCents(p.priceCents, p.vatRate, pricesInclVat, p.priceIncludesVat))}
+                    </span>
+                  )}
+                  {qtyIn ? (
+                    <span className="num grid h-6 min-w-6 shrink-0 place-items-center rounded-full bg-brand px-1.5 text-[11px] font-extrabold text-white">
+                      ×{fmtQty(qtyIn)}
+                    </span>
+                  ) : !unpriced && (
+                    <span aria-hidden className="grid size-6 shrink-0 place-items-center rounded-full bg-shade/[0.05] text-faint opacity-0 transition group-hover:bg-brand group-hover:text-white group-hover:opacity-100 group-focus-visible:opacity-100">
+                      <Plus size={13} strokeWidth={2.6} />
+                    </span>
+                  )}
+                </span>
               </button>
               );
             })}
-            {filtered.length === 0 && <div className="col-span-full py-10 text-center text-[13px] text-faint">No products match “{q}”.</div>}
+            {filtered.length === 0 && (
+              <div className="col-span-full flex flex-col items-center gap-2 py-14 text-center">
+                <Search size={22} className="text-fainter" />
+                <div className="text-[13.5px] font-semibold text-body">{q ? <>No products match “{q}”.</> : "Nothing in this category."}</div>
+                <div className="text-[12px] text-faint">Try another word, or add it as an ad-hoc line.</div>
+              </div>
+            )}
           </div>
         </div>
       </div>
 
-      {/* ticket */}
-      <div id="counter-ticket" ref={watchTicket} className="flex min-w-0 scroll-mt-3 flex-col rounded-[15px] border border-line bg-card">
-        <div className="border-b border-line px-4 py-3">
-          <input
-            className={`h-10 w-full rounded-[10px] border bg-sub px-3 text-[13px] text-ink outline-none focus:border-brand ${method === "credit" && !customerId ? "border-amber-ink" : "border-line-2"}`}
-            placeholder={method === "credit" ? "Search & pick the customer (required for credit)" : "Customer name (optional)"}
-            value={customer}
-            readOnly={frozen}
-            onChange={(e) => { const v = e.target.value; setBasket((b) => setCustomerName(b, v)); }}
-          />
+      {/* ticket — a docket: lines above the tear, the money below it */}
+      <div id="counter-ticket" ref={watchTicket} className="flex min-h-0 min-w-0 scroll-mt-3 flex-col rounded-[18px] border border-line bg-card lg:overflow-y-auto lg:overflow-x-hidden shadow-[0_10px_30px_-18px_rgba(15,23,32,0.35)]">
+        <div className="px-4 pb-3 pt-4">
+          <div className="mb-2.5 flex items-center justify-between">
+            <span className="flex items-center gap-2 font-display text-[15px] font-extrabold text-ink-strong">
+              <ReceiptText size={17} className="text-link" /> Ticket
+            </span>
+            <span className="num text-[11.5px] font-semibold text-faint">
+              {cart.length === 0 ? "Empty" : `${cart.length} ${cart.length === 1 ? "line" : "lines"}`}
+            </span>
+          </div>
+          <div className="flex gap-1.5">
+          <div className="relative min-w-0 flex-1">
+            <UserRound size={15} className={`pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 ${customerId ? "text-mint" : "text-faint"}`} />
+            <input
+              className={`h-10 w-full rounded-[10px] border bg-sub pl-9 pr-3 text-[13px] text-ink outline-none transition placeholder:text-faint focus:border-brand focus:bg-card ${method === "credit" && !customerId ? "border-amber-ink" : customerId ? "border-mint/50" : "border-line-2"}`}
+              placeholder={method === "credit" ? "Search & pick the customer (required for credit)" : "Customer name (optional)"}
+              value={customer}
+              readOnly={frozen}
+              onChange={(e) => { const v = e.target.value; setBasket((b) => setCustomerName(b, v)); }}
+            />
+            {customerId && <Check size={15} strokeWidth={2.6} aria-label="Existing customer" className="absolute right-3 top-1/2 -translate-y-1/2 text-mint" />}
+          </div>
+            {/* A customer who isn't on file yet: saved with their phone/email and put on this sale. */}
+            <NewCustomerButton
+              defaultName={customerId ? "" : customer}
+              disabled={frozen}
+              subtitle="Save a customer and put this sale on their name"
+              submitLabel="Save & add to sale"
+              triggerClassName="flex h-10 shrink-0 items-center gap-1.5 rounded-[10px] border border-line-2 bg-card px-3 text-[12.5px] font-bold text-body transition hover:border-brand hover:text-link disabled:opacity-50"
+              onCreated={(c) => { setBasket((b) => pickCustomerIn(b, c.id, c.name)); router.refresh(); }}
+            />
+          </div>
           {custMatches.length > 0 && (
-            <div className="mt-1.5 flex flex-col gap-0.5 rounded-[10px] border border-line bg-card p-1">
+            <div className="mt-1.5 flex flex-col gap-0.5 rounded-[11px] border border-line bg-card p-1 shadow-[0_8px_24px_-12px_rgba(15,23,32,0.3)]">
               {custMatches.map((cst) => (
                 <button
                   key={cst.id}
                   disabled={frozen}
                   onClick={() => setBasket((b) => pickCustomerIn(b, cst.id, cst.name))}
-                  className="rounded-[8px] px-2.5 py-2 text-left text-[13px] font-semibold text-body hover:bg-sub"
+                  className="flex items-center gap-2 rounded-[8px] px-2.5 py-2 text-left text-[13px] font-semibold text-body hover:bg-sub"
                 >
+                  <UserRound size={14} className="shrink-0 text-faint" />
                   {cst.name}
                 </button>
               ))}
             </div>
           )}
           {method === "credit" && !customerId && (
-            <p className="mt-1.5 text-[11px] text-amber-ink">Pick an existing customer so the amount owed is tracked against them.</p>
+            <p className="mt-1.5 text-[11px] text-amber-ink">Pick a customer, or tap New to add one, so the amount owed is tracked against them.</p>
           )}
-          {customerId && <p className="mt-1 text-[11px] font-semibold text-mint">✓ {customer}</p>}
         </div>
 
-        <div className="min-h-[120px] flex-1 overflow-y-auto px-4 py-2">
+        <div className="min-h-[132px] flex-1 overflow-y-auto border-t border-line px-4 lg:min-h-[92px]">
           {cart.length === 0 ? (
-            <div className="py-12 text-center text-[13px] text-faint">Tap products to build the sale.</div>
+            <div className="flex h-full min-h-[140px] flex-col items-center justify-center gap-2 py-8 text-center">
+              <span className="grid size-11 place-items-center rounded-full bg-sub text-fainter"><ShoppingCart size={19} /></span>
+              <div className="text-[13px] font-semibold text-body">Nothing on the ticket yet</div>
+              <div className="text-[12px] text-faint">Tap a product, or scan its barcode.</div>
+            </div>
           ) : (
             cart.map((l) => {
               const lt = computeLineTotals({ qty: l.qty, unitCents: l.product.priceCents, discountPct: l.discountPct, discountKind: l.discountKind, discountAmountCents: l.discountAmountCents, vatRatePct: l.product.vatRate, priceInclusive: l.product.priceIncludesVat });
@@ -643,30 +777,30 @@ export function CounterSale({
               return (
               // Two rows, as the ticket is ~350px wide everywhere: name + remove on top,
               // qty · discount · amount below, so the name is never squeezed to a letter.
-              <div key={l.product.id} className="flex flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-line py-2.5">
+              <div key={l.product.id} className="cs-feed flex flex-wrap items-center gap-x-2 gap-y-2 border-b border-dashed border-line-2 py-3 last:border-b-0">
                 <div className="order-1 min-w-0 flex-1">
-                  <div className="truncate text-[12.5px] font-semibold text-body">{l.product.name}</div>
-                  <div className="num text-[11px] text-faint">
+                  <div className="truncate text-[13px] font-bold text-ink">{l.product.name}</div>
+                  <div className="num mt-0.5 text-[11px] text-faint">
                     {formatMUR(shelfCents(l.product.priceCents, l.product.vatRate, pricesInclVat, l.product.priceIncludesVat))} each
                     {severalCompanies && l.product.kind === "adhoc" && (
                       <> · {companies.find((c) => c.id === l.product.legalEntityId)?.name ?? mainCompany?.name}</>
                     )}
                   </div>
                 </div>
-                <div className="order-4 flex items-center gap-1.5">
-                  <button disabled={frozen} onClick={() => setQty(l.product.id, l.qty - 1)} className="flex size-7 items-center justify-center rounded-md border border-line-2 bg-sub text-body disabled:opacity-50"><Minus size={13} /></button>
-                  <span className="num w-6 text-center text-[13px] font-bold text-ink">{l.qty}</span>
-                  <button disabled={frozen} onClick={() => setQty(l.product.id, l.qty + 1)} className="flex size-7 items-center justify-center rounded-md border border-line-2 bg-sub text-body disabled:opacity-50"><Plus size={13} /></button>
+                <div className="order-4 flex h-8 items-center rounded-full border border-line-2 bg-sub p-0.5">
+                  <button disabled={frozen} onClick={() => setQty(l.product.id, l.qty - 1)} aria-label={`One less ${l.product.name}`} className="grid size-7 place-items-center rounded-full text-body transition hover:bg-card hover:shadow-sm disabled:opacity-50"><Minus size={13} /></button>
+                  <span className="num w-7 text-center text-[13px] font-extrabold text-ink">{l.qty}</span>
+                  <button disabled={frozen} onClick={() => setQty(l.product.id, l.qty + 1)} aria-label={`One more ${l.product.name}`} className="grid size-7 place-items-center rounded-full text-body transition hover:bg-card hover:shadow-sm disabled:opacity-50"><Plus size={13} /></button>
                 </div>
                 <div
-                  className={`order-5 flex items-center rounded-[7px] border border-line-2 bg-sub ${lim.disabled ? "opacity-50" : ""}`}
+                  className={`order-5 flex h-8 items-center rounded-full border border-line-2 bg-sub pl-0.5 ${lim.disabled ? "opacity-50" : ""}`}
                   title={lim.disabled ? "This service is not discounted — ask the owner" : "Line discount (% or Rs off)"}
                 >
-                  <button disabled={frozen || lim.disabled} onClick={() => patchLine(l.product.id, { discountKind: l.discountKind === "amount" ? "percent" : "amount", discountPct: 0, discountAmountCents: 0 })} className="grid h-7 w-6 place-items-center text-[10px] font-bold text-faint disabled:cursor-not-allowed disabled:opacity-50">{l.discountKind === "amount" ? "Rs" : "%"}</button>
-                  <input value={l.discountKind === "amount" ? (l.discountAmountCents ? String(l.discountAmountCents / 100) : "") : (l.discountPct || "")} readOnly={frozen} disabled={lim.disabled} onChange={(e) => l.discountKind === "amount" ? patchLine(l.product.id, { discountAmountCents: Math.min(lim.amtMaxCents, Math.max(0, parseMoneyInput(e.target.value) ?? 0)) }) : patchLine(l.product.id, { discountPct: Math.min(lim.pctMax, Math.max(0, parseFloat(e.target.value) || 0)) })} inputMode="decimal" placeholder="disc" className="h-7 w-10 bg-transparent pr-1 text-right text-[11px] text-body outline-none placeholder:text-faint disabled:cursor-not-allowed" />
+                  <button disabled={frozen || lim.disabled} onClick={() => patchLine(l.product.id, { discountKind: l.discountKind === "amount" ? "percent" : "amount", discountPct: 0, discountAmountCents: 0 })} aria-label="Switch between % and Rs" className="grid h-7 min-w-7 place-items-center rounded-full px-1 text-[10px] font-extrabold text-muted transition hover:bg-card disabled:cursor-not-allowed disabled:opacity-50">{l.discountKind === "amount" ? "Rs" : "%"}</button>
+                  <input value={l.discountKind === "amount" ? (l.discountAmountCents ? String(l.discountAmountCents / 100) : "") : (l.discountPct || "")} readOnly={frozen} disabled={lim.disabled} onChange={(e) => l.discountKind === "amount" ? patchLine(l.product.id, { discountAmountCents: Math.min(lim.amtMaxCents, Math.max(0, parseMoneyInput(e.target.value) ?? 0)) }) : patchLine(l.product.id, { discountPct: Math.min(lim.pctMax, Math.max(0, parseFloat(e.target.value) || 0)) })} inputMode="decimal" placeholder="disc" aria-label="Line discount" className="num h-7 w-11 bg-transparent pr-2.5 text-right text-[11.5px] font-semibold text-body outline-none placeholder:font-normal placeholder:text-faint disabled:cursor-not-allowed" />
                 </div>
-                <span className="num order-6 ml-auto text-right text-[13px] font-bold text-ink">{formatMUR(pricesInclVat || l.product.priceIncludesVat ? lt.exclCents + lt.vatCents : lt.exclCents)}</span>
-                <button disabled={frozen} onClick={() => setQty(l.product.id, 0)} aria-label={`Remove ${l.product.name}`} className="order-2 grid size-8 shrink-0 place-items-center rounded-md text-faint hover:text-rose disabled:opacity-50 disabled:hover:text-faint"><X size={15} /></button>
+                <span className="num order-6 ml-auto text-right text-[14px] font-extrabold text-ink-strong">{formatMUR(pricesInclVat || l.product.priceIncludesVat ? lt.exclCents + lt.vatCents : lt.exclCents)}</span>
+                <button disabled={frozen} onClick={() => setQty(l.product.id, 0)} aria-label={`Remove ${l.product.name}`} className="order-2 -mr-1.5 grid size-8 shrink-0 place-items-center rounded-full text-faint transition hover:bg-rose/10 hover:text-rose disabled:opacity-50 disabled:hover:bg-transparent disabled:hover:text-faint"><X size={15} /></button>
                 <div className="order-3 h-0 basis-full" aria-hidden />
               </div>
               );
@@ -674,11 +808,14 @@ export function CounterSale({
           )}
         </div>
 
-        <div className="border-t border-line px-4 py-3">
-          <div className="mb-2 flex items-center gap-2">
-            <span className="flex-1 text-[12.5px] text-muted">Discount (whole sale)</span>
-            <div className="flex items-center rounded-[8px] border border-line-2 bg-sub" title="Order discount (% or Rs off the total)">
-              <button disabled={frozen} onClick={() => setBasket((b) => setOrderDiscount(b, (b.orderDiscKind ?? "percent") === "amount" ? "percent" : "amount", 0))} className="grid h-8 w-7 place-items-center text-[11px] font-bold text-faint">{orderDiscKind === "amount" ? "Rs" : "%"}</button>
+        {/* the tear line between what was bought and what is owed */}
+        <div className="cs-tear shrink-0" aria-hidden><i /></div>
+
+        <div className="shrink-0 px-4 pb-4">
+          <div className="flex items-center gap-2">
+            <span className="flex-1 text-[12.5px] font-semibold text-muted">Discount on the whole sale</span>
+            <div className="flex h-8 items-center rounded-full border border-line-2 bg-sub pl-0.5" title="Order discount (% or Rs off the total)">
+              <button disabled={frozen} onClick={() => setBasket((b) => setOrderDiscount(b, (b.orderDiscKind ?? "percent") === "amount" ? "percent" : "amount", 0))} aria-label="Switch between % and Rs" className="grid h-7 min-w-7 place-items-center rounded-full px-1 text-[10.5px] font-extrabold text-muted transition hover:bg-card">{orderDiscKind === "amount" ? "Rs" : "%"}</button>
               <input
                 value={orderDiscKind === "amount" ? (orderDiscValue ? String(orderDiscValue / 100) : "") : (orderDiscValue || "")}
                 readOnly={frozen}
@@ -695,12 +832,13 @@ export function CounterSale({
                 }}
                 inputMode="decimal"
                 placeholder="0"
-                className="h-8 w-16 bg-transparent px-2 text-right text-[13px] text-body outline-none placeholder:text-faint"
+                aria-label="Discount on the whole sale"
+                className="num h-7 w-16 bg-transparent pr-3 text-right text-[13px] font-semibold text-body outline-none placeholder:text-faint"
               />
             </div>
           </div>
           {allowance.actualCents > 0 && (
-            <p className="mb-2 text-[11px] text-faint">
+            <p className="mt-1.5 text-[11px] text-faint">
               Up to {formatMUR(allowance.ceilingCents)} may be discounted on this sale.
             </p>
           )}
@@ -711,10 +849,10 @@ export function CounterSale({
               readOnly={frozen}
               required
               placeholder="Why — e.g. regular customer, repeat wash"
-              className="mb-2 h-9 w-full rounded-[9px] border border-line-2 bg-sub px-2.5 text-[12.5px] text-ink outline-none read-only:opacity-60 placeholder:text-faint focus:border-brand"
+              className="mt-2 h-9 w-full rounded-[9px] border border-line-2 bg-sub px-2.5 text-[12.5px] text-ink outline-none read-only:opacity-60 placeholder:text-faint focus:border-brand"
             />
           )}
-          {blockReason && <p className="mb-2 text-[11px] font-semibold text-rose">{blockReason}</p>}
+          {blockReason && <p className="mt-2 text-[11px] font-semibold text-rose">{blockReason}</p>}
           {/* The way out of the disabled Charge button: an owner's PIN, checked server-side,
               raising the ceiling for this sale only. No save first — unlike the builder, the
               till already knows the id its invoice will be drafted under. */}
@@ -722,52 +860,89 @@ export function CounterSale({
             <button
               onClick={() => setOverrideOpen(true)}
               title="An owner's PIN can approve this discount for this sale"
-              className="mb-2 flex h-9 w-full items-center justify-center gap-1.5 rounded-[9px] border border-line-2 bg-card text-[12.5px] font-semibold text-link hover:border-brand"
+              className="mt-2 flex h-9 w-full items-center justify-center gap-1.5 rounded-[9px] border border-line-2 bg-card text-[12.5px] font-semibold text-link hover:border-brand"
             >
               <KeyRound size={15} /> Ask the owner
             </button>
           )}
-          <div className="flex justify-between text-[12.5px] text-muted"><span>Subtotal</span><span className="num">{formatMUR(totals.grossSubtotalCents)}</span></div>
-          {totals.grossSubtotalCents !== totals.subtotalCents && (
-            <div className="flex justify-between text-[12.5px] text-amber-ink"><span>Discount</span><span className="num">−{formatMUR(totals.grossSubtotalCents - totals.subtotalCents)}</span></div>
-          )}
-          <div className="flex justify-between text-[12.5px] text-muted"><span>VAT</span><span className="num">{formatMUR(totals.vatCents)}</span></div>
-          <div className="mt-1 flex justify-between text-[16px] font-extrabold text-ink-strong"><span>Total</span><span className="num">{formatMUR(totals.totalCents)}</span></div>
 
-          <div className="mt-3 grid grid-cols-3 gap-1.5">
-            {METHODS.map((m) => (
-              <button
-                key={m.key}
-                onClick={() => setMethod(m.key)}
-                disabled={frozen}
-                className={`inline-flex h-9 items-center justify-center rounded-[9px] text-[12px] font-bold disabled:cursor-not-allowed disabled:opacity-50 ${method === m.key ? "grad-brand shadow-brand text-white" : "border border-line-2 bg-sub text-body"}`}
-              >
-                {m.label}
-              </button>
-            ))}
+          <div className="mt-2.5 space-y-0.5 text-[12.5px] text-muted">
+            <div className="flex items-baseline gap-2"><span>Subtotal</span><span className="mb-1 flex-1 border-b border-dotted border-line-2" /><span className="num font-semibold text-body">{formatMUR(totals.grossSubtotalCents)}</span></div>
+            {totals.grossSubtotalCents !== totals.subtotalCents && (
+              <div className="flex items-baseline gap-2 text-amber-ink"><span>Discount</span><span className="mb-1 flex-1 border-b border-dotted border-amber/50" /><span className="num font-semibold">−{formatMUR(totals.grossSubtotalCents - totals.subtotalCents)}</span></div>
+            )}
+            <div className="flex items-baseline gap-2"><span>VAT</span><span className="mb-1 flex-1 border-b border-dotted border-line-2" /><span className="num font-semibold text-body">{formatMUR(totals.vatCents)}</span></div>
+          </div>
+
+          {/* The till's customer display: the one figure everybody at the counter reads. It stays
+              dark in both themes, like the hardware it imitates (the receipt panel stays cream). */}
+          <div className="mt-2.5 flex items-end justify-between gap-3 rounded-[14px] bg-[#0f1720] px-4 py-3 text-white ring-1 ring-white/10">
+            <div>
+              <div className="text-[10.5px] font-bold uppercase tracking-[0.16em] opacity-60">To pay</div>
+              <div className="num mt-0.5 font-display text-[30px] font-extrabold leading-none tracking-[-0.02em]">{formatMUR(totals.totalCents)}</div>
+            </div>
+            {method === "cash" && changeCents != null && changeCents >= 0 ? (
+              <div className="text-right">
+                <div className="text-[10.5px] font-bold uppercase tracking-[0.16em] opacity-60">Change</div>
+                <div className="num mt-0.5 text-[16px] font-extrabold text-mint-2">{formatMUR(changeCents)}</div>
+              </div>
+            ) : null}
+          </div>
+
+          <div role="radiogroup" aria-label="Payment method" className="mt-3 grid grid-cols-3 gap-1.5 lg:grid-cols-6 lg:gap-1">
+            {METHODS.map((m) => {
+              const Icon = METHOD_ICON[m.key];
+              const on = method === m.key;
+              return (
+                <button
+                  key={m.key}
+                  role="radio"
+                  aria-checked={on}
+                  onClick={() => setMethod(m.key)}
+                  disabled={frozen}
+                  className={`flex h-[50px] min-w-0 flex-col items-center justify-center gap-0.5 rounded-[11px] border text-[11.5px] lg:h-[46px] lg:rounded-[10px] lg:text-[10.5px] font-bold transition disabled:cursor-not-allowed disabled:opacity-50 ${on ? "border-brand bg-brand/[0.08] text-link ring-1 ring-brand" : "border-line-2 bg-card text-body hover:border-brand/50"}`}
+                >
+                  <Icon size={16} strokeWidth={on ? 2.4 : 2} />
+                  {m.label}
+                </button>
+              );
+            })}
           </div>
 
           {method === "cash" ? (
-            <div className="mt-2">
-              <input
-                className="h-10 w-full rounded-[10px] border border-line-2 bg-sub px-3 text-right text-[14px] text-ink outline-none focus:border-brand read-only:opacity-60"
-                placeholder="Cash tendered (Rs)"
-                value={tender}
-                onChange={(e) => setTender(e.target.value)}
-                readOnly={frozen}
-                inputMode="decimal"
-              />
-              {changeCents != null && changeCents >= 0 && (
-                <div className="mt-1.5 flex justify-between text-[13px] font-bold"><span className="text-muted">Change</span><span className="num text-mint">{formatMUR(changeCents)}</span></div>
+            <div className="mt-2.5">
+              <div className="relative">
+                <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[12px] font-bold text-faint">Rs</span>
+                <input
+                  className="num h-11 w-full rounded-[11px] border border-line-2 bg-sub pl-9 pr-3 text-right text-[15px] font-bold text-ink outline-none placeholder:font-medium placeholder:text-faint focus:border-brand focus:bg-card read-only:opacity-60"
+                  placeholder="Cash tendered"
+                  aria-label="Cash tendered (Rs)"
+                  value={tender}
+                  onChange={(e) => setTender(e.target.value)}
+                  readOnly={frozen}
+                  inputMode="decimal"
+                />
+              </div>
+              {quick.length > 0 && !frozen && (
+                <div className="mt-1.5 flex gap-1.5">
+                  <button type="button" onClick={() => setTender((totals.totalCents / 100).toFixed(2))} className="h-8 flex-1 rounded-full border border-line-2 bg-card text-[11.5px] font-bold text-body transition hover:border-brand hover:text-link">
+                    Exact
+                  </button>
+                  {quick.map((v) => (
+                    <button key={v} type="button" onClick={() => setTender(String(v))} className="num h-8 flex-1 rounded-full border border-line-2 bg-card text-[11.5px] font-bold text-body transition hover:border-brand hover:text-link">
+                      {v.toLocaleString("en-MU")}
+                    </button>
+                  ))}
+                </div>
               )}
             </div>
           ) : method === "credit" ? (
-            <div className="mt-2 rounded-[10px] border border-[rgba(245,166,35,0.35)] bg-[rgba(245,166,35,0.08)] px-3 py-2.5 text-[12px] leading-snug text-amber-ink">
+            <div className="mt-2.5 rounded-[11px] border border-amber/35 bg-amber/[0.08] px-3 py-2.5 text-[12px] leading-snug text-amber-ink">
               On account — nothing collected now. <b className="num">{formatMUR(totals.totalCents)}</b> is recorded as money this customer owes (shows in Aged Receivables &amp; their Statement).
             </div>
           ) : (
             <input
-              className="mt-2 h-10 w-full rounded-[10px] border border-line-2 bg-sub px-3 text-[13px] text-ink outline-none focus:border-brand read-only:opacity-60"
+              className="mt-2.5 h-11 w-full rounded-[11px] border border-line-2 bg-sub px-3 text-[13px] text-ink outline-none placeholder:text-faint focus:border-brand focus:bg-card read-only:opacity-60"
               placeholder={method === "cheque" ? "Cheque no. (optional)" : "Approval / reference no."}
               value={ref}
               onChange={(e) => setRef(e.target.value)}
@@ -775,12 +950,12 @@ export function CounterSale({
             />
           )}
 
-          {error && <p className="mt-2 rounded-[9px] bg-[rgba(214,59,80,0.08)] px-3 py-2 text-[12.5px] text-rose">{error}</p>}
+          {error && <p className="mt-2 rounded-[9px] bg-rose/[0.08] px-3 py-2 text-[12.5px] text-rose">{error}</p>}
 
           {pending && (
-            <div className="mt-2 rounded-[10px] border border-[rgba(245,166,35,0.35)] bg-[rgba(245,166,35,0.08)] px-3 py-2.5">
+            <div className="mt-2 rounded-[10px] border border-amber/35 bg-amber/[0.08] px-3 py-2.5">
               <p className="text-[12.5px] font-semibold leading-snug text-amber-ink">{settleMessage(pending)}</p>
-              <button onClick={reset} className="mt-2 h-8 rounded-[9px] border border-[rgba(245,166,35,0.45)] px-3 text-[12px] font-bold text-amber-ink hover:bg-[rgba(245,166,35,0.12)]">
+              <button onClick={reset} className="mt-2 h-8 rounded-[9px] border border-amber/45 px-3 text-[12px] font-bold text-amber-ink hover:bg-amber/12">
                 Abandon sale
               </button>
             </div>
@@ -793,7 +968,7 @@ export function CounterSale({
             onClick={() => complete()}
             disabled={busy || cart.length === 0 || totals.totalCents <= 0 || !!blockReason}
             title={blockReason ?? undefined}
-            className="grad-brand shadow-brand mt-3 flex h-12 w-full items-center justify-center rounded-[12px] text-[15px] font-extrabold text-white disabled:opacity-50"
+            className="grad-brand shadow-brand group mt-3 flex h-[52px] w-full items-center justify-center gap-2 rounded-[13px] text-[15.5px] font-extrabold text-white transition hover:brightness-105 active:translate-y-px disabled:opacity-45 disabled:shadow-none"
           >
             {busy
               ? "Working…"
@@ -804,6 +979,7 @@ export function CounterSale({
                   : method === "credit"
                     ? `Put ${formatMUR(totals.totalCents)} on account`
                     : `Charge ${formatMUR(totals.totalCents)}`}
+            {!busy && cart.length > 0 && totals.totalCents > 0 && <ArrowRight size={17} className="transition group-hover:translate-x-0.5" />}
           </button>
         </div>
       </div>
@@ -814,12 +990,12 @@ export function CounterSale({
         <button
           type="button"
           onClick={() => document.getElementById("counter-ticket")?.scrollIntoView({ behavior: "smooth", block: "start" })}
-          className="grad-brand shadow-brand sticky bottom-3 z-20 flex h-12 w-full items-center justify-between gap-3 rounded-[12px] px-4 text-white lg:hidden"
+          className="sticky bottom-3 z-20 flex h-14 w-full items-center justify-between gap-3 rounded-[14px] bg-[#0f1720] px-4 text-white ring-1 ring-white/10 shadow-[0_12px_30px_-10px_rgba(15,23,32,0.55)] lg:hidden"
         >
           <span className="flex items-center gap-2 text-[13.5px] font-bold">
             <ShoppingCart size={17} /> View ticket · {cart.length} {cart.length === 1 ? "item" : "items"}
           </span>
-          <span className="num text-[15px] font-extrabold">{formatMUR(totals.totalCents)}</span>
+          <span className="num font-display text-[17px] font-extrabold">{formatMUR(totals.totalCents)}</span>
         </button>
       )}
 
